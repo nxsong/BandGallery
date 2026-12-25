@@ -6,6 +6,8 @@ use std::{
     sync::atomic::Ordering,
     time::{Duration, Instant},
 };
+#[path = "palette.rs"]
+mod palette;
 const RED: C = C::from_rgb(223, 61, 85);
 const WHITE: C = C::WHITE;
 const BLUE: C = C::from_rgb(0, 103, 181);
@@ -86,6 +88,7 @@ struct Ink {
     stroke: C,
     text: C,
     dim: C,
+    button: C,
     accent: C,
     active: C,
     hover: C,
@@ -105,6 +108,7 @@ impl Ink {
             stroke: take(0xdce3ea, 0x373a40),
             text: take(0x171b22, 0xf5f6f8),
             dim: take(0x5e6979, 0xaeb8c7),
+            button: BLUE,
             accent: take(0x006cb7, 0x62c6ff),
             active: take(0xe1effc, 0x233f53),
             hover: take(0xeaf0f6, 0x32353c),
@@ -328,7 +332,7 @@ fn button(ui: &mut Ui, t: Ink, a: Rect, label: &str, main: bool, enabled: bool) 
     let fill = if !enabled {
         t.well
     } else if main {
-        BLUE.lerp_to_gamma(rgb(0x007acb), warmth)
+        t.button.lerp_to_gamma(C::BLACK, warmth * 0.12)
     } else {
         t.panel.lerp_to_gamma(t.hover, warmth)
     };
@@ -1182,7 +1186,12 @@ impl Gallery {
                         );
                     }
                     let x = if k == "next" || k == "down" || k == "dot" {
-                        ui.painter().circle_filled(pos2(x + 24., y), 3.4, c);
+                        ui.painter().circle(
+                            pos2(x + 24., y),
+                            3.7,
+                            c,
+                            Stroke::new(0.65, t.text.gamma_multiply(0.30)),
+                        );
                         x + 35.
                     } else if k.is_empty() {
                         x
@@ -1235,18 +1244,14 @@ impl Gallery {
                 ui.separator();
                 ui.add_space(5.);
                 head(ui, "乐队与角色");
-                let colors = [
-                    0xee568e, 0xf44d54, 0x33bfa4, 0x8862c2, 0xe8b21c, 0x5bbcd8, 0x14b6d3, 0x3388bb,
-                    0xa7485d, 0x9983e2, 0xe28856, 0x3da694,
-                ];
-                for (j, &band) in bands(s.on).iter().enumerate() {
+                for &band in bands(s.on) {
                     let group = groups.get(band);
                     let n = group.map_or(0, |g| g.values().sum());
                     if !s.on && n == 0 {
                         continue;
                     }
                     let expanded = f.expanded.contains(band);
-                    let color = rgb(colors[(j + if s.on { 7 } else { 0 }) % colors.len()]);
+                    let color = palette::color(band).map_or(t.dim, |c| c.primary());
                     if row(
                         ui,
                         band,
@@ -2012,7 +2017,7 @@ impl Gallery {
                     WHITE,
                 );
                 txt(ui, x + 76., y + 20., "邦邦图库   Band Gallery", 23., t.text);
-                txt(ui, x + 76., y + 50., "1.0", 14., t.dim);
+                txt(ui, x + 76., y + 50., "1.1", 14., t.dim);
                 let other = self.libs[1 - self.idx].lock().unwrap().stats.bytes;
                 let (old, new) = if s.on {
                     (other, s.stats.bytes)
@@ -2281,6 +2286,12 @@ impl Gallery {
             ctx,
             !self.first_launch && !self.closing && self.wizard.is_none(),
         );
+        let selected = if self.wizard.is_none() && self.page < 2 {
+            self.filters[self.idx].band.as_str()
+        } else {
+            ""
+        };
+        let t = palette::animate(ctx, t, selected, dark);
         self.cache.begin();
         let active = |libs: &[Library; 2]| libs.iter().any(|l| l.lock().unwrap().running);
         ctx.request_repaint_after(Duration::from_secs(1));
@@ -2317,6 +2328,8 @@ impl Gallery {
                 if self.editor.is_some() || self.ask_close || self.closing || !self.err.is_empty() {
                     ui.disable()
                 }
+                ui.visuals_mut().selection.bg_fill = t.active;
+                ui.visuals_mut().selection.stroke.color = t.accent;
                 self.header(ui, t, w);
                 let entrance = arrival(
                     ctx,
@@ -2395,7 +2408,7 @@ impl Gallery {
                 );
 
                 rule(ui, w - 79., y - 6., 1., 12., t.stroke);
-                right_txt(ui, w - 16., y, "v1.0", 12.5, t.dim);
+                right_txt(ui, w - 16., y, "v1.1", 12.5, t.dim);
                 if s.running {
                     rule(ui, 16., h - 35., (w - 32.) * s.pct, 2., t.accent)
                 }
