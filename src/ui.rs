@@ -8,6 +8,9 @@ use std::{
 };
 #[path = "palette.rs"]
 mod palette;
+#[path = "selection.rs"]
+mod selection;
+use selection::*;
 const RED: C = C::from_rgb(223, 61, 85);
 const WHITE: C = C::WHITE;
 const BLUE: C = C::from_rgb(0, 103, 181);
@@ -474,6 +477,8 @@ struct Editor {
 }
 #[derive(Default)]
 struct Filter {
+    favorites_only: bool,
+    other_revision: Option<u64>,
     grades: BTreeSet<String>,
     stage: usize,
     order: usize,
@@ -541,6 +546,22 @@ impl Filter {
         }
         self.grades.retain(|v| types.contains(v));
         self.levels = types.into_iter().collect();
+        self.levels.sort_by_key(|v| priority(v));
+    }
+    fn combined(&mut self, old: &State, new: &State) {
+        if self.revision == Some(old.revision) && self.other_revision == Some(new.revision) {
+            return;
+        }
+        let saved = std::mem::take(&mut self.grades);
+        self.revision = None;
+        self.update(false, old.revision, &old.photos);
+        self.other_revision = Some(new.revision);
+        let mut levels = std::mem::take(&mut self.levels)
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        levels.extend(new.photos.iter().map(|p| self.grade(p).to_owned()));
+        self.grades = saved.intersection(&levels).cloned().collect();
+        self.levels = levels.into_iter().collect();
         self.levels.sort_by_key(|v| priority(v));
     }
     fn grade<'a>(&'a self, p: &'a Photo) -> &'a str {
@@ -657,9 +678,20 @@ impl Filter {
     }
 
     fn accept(&self, p: &Photo, q: &str) -> bool {
-        (self.band.is_empty() || self.band == p.band)
-            && (self.person.is_empty() || self.person == p.person)
-            && (self.kind == 0 || self.kind == p.extra as usize + 1)
+        (self.band.is_empty() || name(&self.band) == name(&p.band))
+            && (self.person.is_empty() || identity(&self.person) == identity(&p.person))
+            && (self.kind == 0
+                || self.kind
+                    == if self.other_revision.is_some() {
+                        match p.kind.as_str() {
+                            "卡面" => 1,
+                            "Q 版小人" => 2,
+                            "团员卡" => 3,
+                            _ => 4,
+                        }
+                    } else {
+                        p.extra as usize + 1
+                    })
             && (self.grades.is_empty() || self.grades.contains(self.grade(p)))
             && (self.stage == 0 || p.stage == self.stage)
             && q.split_whitespace().all(|term| p.key.contains(term))
@@ -671,6 +703,7 @@ impl Filter {
         self.kind = 0;
         self.grades.clear();
         self.stage = 0;
+        self.favorites_only = false;
         self.query.clear()
     }
 }
@@ -731,7 +764,10 @@ pub struct Gallery {
     ask_close: bool,
     remember: bool,
     page: usize,
-    filters: [Filter; 2],
+    filters: [Filter; 3],
+    cross: bool,
+    favorites: BTreeSet<String>,
+    batch: Batch,
     meters: [Meter; 2],
     cache: Cache,
     mode: usize,
@@ -774,6 +810,9 @@ impl Gallery {
             remember: false,
             page: 0,
             filters: Default::default(),
+            cross: false,
+            favorites: load_favorites(),
+            batch: Batch::default(),
             meters: Default::default(),
             cache: Cache::new(ctx),
             mode: 0,
@@ -966,7 +1005,8 @@ impl Gallery {
                 StrokeKind::Inside,
             );
             icon(ui, "search", pos2(mid + 17., 22.), t.dim);
-            let q = &mut self.filters[self.idx].query;
+            let view = if self.cross { 2 } else { self.idx };
+            let q = &mut self.filters[view].query;
             let resp = ui.put(
                 r(mid + 33., 9., sw - 92., 26.),
                 TextEdit::singleline(q)
@@ -1055,6 +1095,26 @@ impl Gallery {
             return;
         }
         let start = w - 491.;
+        if self.page == 0
+            && button(
+                ui,
+                t,
+                r(start - 106., 45., 96., 30.),
+                "跨游戏搜索",
+                self.cross,
+                true,
+            )
+        {
+            let query = self.filters[if self.cross { 2 } else { self.idx }]
+                .query
+                .clone();
+            self.cross = !self.cross;
+            let f = &mut self.filters[if self.cross { 2 } else { self.idx }];
+            f.reset();
+            f.query = query;
+            self.batch = Batch::default();
+            self.reset_scroll = true;
+        }
         p.rect(
             r(start, 45., 242., 30.),
             6,
@@ -1069,7 +1129,13 @@ impl Gallery {
             let rsp = ui
                 .interact(a, ui.id().with(("game", i)), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand);
-            if rsp.clicked() && i != self.idx {
+            if rsp.clicked() && (i != self.idx || self.cross) {
+                if self.cross {
+                    self.filters[i].reset();
+                    self.filters[i].query = self.filters[2].query.clone();
+                }
+                self.cross = false;
+                self.batch = Batch::default();
                 self.idx = i;
                 self.reset_scroll = true;
             }
@@ -1121,18 +1187,29 @@ impl Gallery {
             }
         }
     }
-    fn tree(&mut self, ui: &mut Ui, t: Ink, a: Rect, s: &State) {
-        let f = &mut self.filters[self.idx];
+    fn tree(&mut self, ui: &mut Ui, t: Ink, a: Rect, s: &State, entries: &[&Photo]) {
+        let view = if self.cross { 2 } else { self.idx };
+        let f = &mut self.filters[view];
         let mut groups = BTreeMap::<&str, BTreeMap<&str, usize>>::new();
-        let mut total = [0usize; 3];
-        for item in s.photos.iter() {
+        let mut total = [0usize; 5];
+        let mut fav_count = 0;
+        for item in entries {
+            if self.favorites.contains(identity(&item.person)) {
+                fav_count += 1;
+            }
             *groups
-                .entry(&item.band)
+                .entry(band_key(&item.band, self.cross))
                 .or_default()
                 .entry(&item.person)
                 .or_default() += 1;
             total[0] += 1;
-            total[item.extra as usize + 1] += 1;
+            total[item.extra as usize
+                + 1
+                + if self.cross && game(item) == "交织的乐章" {
+                    2
+                } else {
+                    0
+                }] += 1;
         }
         let mut child = ui.new_child(UiBuilder::new().max_rect(a.shrink2(vec2(7., 9.))));
         ScrollArea::vertical()
@@ -1230,17 +1307,23 @@ impl Gallery {
                 };
                 head(ui, "分类");
                 let labels = labels(s.on);
-                for (i, label) in ["全部图片", labels[0], labels[1]].iter().enumerate() {
+                let categories: &[&str] = if self.cross {
+                    &["全部图片", "卡面", "Q 版小人", "团员卡", "快照"]
+                } else {
+                    &["全部图片", labels[0], labels[1]]
+                };
+                for (i, label) in categories.iter().enumerate() {
                     if row(
                         ui,
                         label,
                         label,
                         total[i],
-                        f.kind == i && f.band.is_empty(),
+                        !f.favorites_only && f.kind == i && f.band.is_empty(),
                         10.,
                         if i == 0 { "grid" } else { "image" },
                         t.dim,
                     ) {
+                        f.favorites_only = false;
                         f.kind = i;
                         f.band.clear();
                         f.person.clear();
@@ -1248,14 +1331,60 @@ impl Gallery {
                         self.reset_scroll = true;
                     }
                 }
+                if row(
+                    ui,
+                    "favorites",
+                    "我的收藏",
+                    fav_count,
+                    f.favorites_only,
+                    10.,
+                    "image",
+                    t.accent,
+                ) {
+                    f.reset();
+                    f.favorites_only = true;
+                    self.reset_scroll = true;
+                }
+                if !self.favorites.is_empty() {
+                    for (&band, people) in &groups {
+                        for (&person, &count) in people {
+                            if self.favorites.contains(identity(person))
+                                && row(
+                                    ui,
+                                    &format!("fav-{person}"),
+                                    person,
+                                    count,
+                                    f.person == person && f.band == band,
+                                    40.,
+                                    "",
+                                    t.accent,
+                                )
+                            {
+                                f.reset();
+                                f.band = band.into();
+                                f.person = person.into();
+                                self.reset_scroll = true;
+                            }
+                        }
+                    }
+                }
                 ui.add_space(9.);
                 ui.separator();
                 ui.add_space(5.);
                 head(ui, "乐队与角色");
-                for &band in bands(s.on) {
+                let all_bands = bands(false)
+                    .iter()
+                    .chain(bands(true).iter().filter(|b| name(b) == "跨团"))
+                    .copied()
+                    .collect::<Vec<_>>();
+                for &band in if self.cross {
+                    all_bands.as_slice()
+                } else {
+                    bands(s.on)
+                } {
                     let group = groups.get(band);
                     let n = group.map_or(0, |g| g.values().sum());
-                    if !s.on && n == 0 {
+                    if (!s.on || self.cross) && n == 0 {
                         continue;
                     }
                     let expanded = f.expanded.contains(band);
@@ -1282,6 +1411,7 @@ impl Gallery {
                             f.expanded.insert(band.into());
                         }
                         f.kind = 0;
+                        f.favorites_only = false;
                         f.band = band.into();
                         f.person.clear();
                         f.selected.clear();
@@ -1322,6 +1452,7 @@ impl Gallery {
                                 color,
                             ) {
                                 f.kind = 0;
+                                f.favorites_only = false;
                                 f.band = band.into();
                                 f.person = person.into();
                                 f.selected.clear();
@@ -1361,6 +1492,25 @@ impl Gallery {
                 );
                 y += 45.;
                 if let Some(it) = item {
+                    if palette::member(&it.person).is_some() {
+                        let saved = self.favorites.contains(identity(&it.person));
+                        if button(
+                            ui,
+                            t,
+                            r(x + w - 85., y - 42., 85., 28.),
+                            if saved {
+                                "取消收藏"
+                            } else {
+                                "收藏角色"
+                            },
+                            saved,
+                            true,
+                        ) {
+                            if let Err(e) = save_favorites(&mut self.favorites, &it.person) {
+                                self.err = e.to_string()
+                            }
+                        }
+                    }
                     let mut dims = "读取中".to_owned();
                     let preview = self.cache.get(&it.path, true);
                     let limit = (a.height() * 0.395).clamp(148., 320.);
@@ -1394,6 +1544,7 @@ impl Gallery {
                         .to_string_lossy()
                         .to_uppercase();
                     for (k, v) in [
+                        ("游戏", game(it).to_owned()),
                         ("角色", it.subject()),
                         ("乐队", name(&it.band).to_owned()),
                         (
@@ -1401,7 +1552,7 @@ impl Gallery {
                             format!(
                                 "{}  {}  #{}",
                                 it.kind,
-                                self.filters[self.idx].grade(it),
+                                self.filters[if self.cross { 2 } else { self.idx }].grade(it),
                                 it.code
                             ),
                         ),
@@ -1544,7 +1695,40 @@ impl Gallery {
         ui.painter()
             .rect_filled(r(a.left() + 1., y + 1., left - 1., h - 2.), 7, t.side);
         rule(ui, tx, y + 1., 1., h - 2., t.stroke);
-        self.tree(ui, t, r(a.left() + 1., y, left - 6., h), s);
+        let view = if self.cross { 2 } else { self.idx };
+        let local = s.photos.clone();
+        let mut entries = local.iter().collect::<Vec<_>>();
+        let alternate;
+        if self.cross {
+            let other = self.libs[1 - self.idx].lock().unwrap();
+            alternate = other.photos.clone();
+            let (old, new) = if s.on { (&*other, &*s) } else { (&*s, &*other) };
+            self.filters[2].combined(old, new);
+            entries.extend(alternate.iter());
+        } else {
+            self.filters[view].update(s.on, s.revision, &local);
+        }
+        self.tree(ui, t, r(a.left() + 1., y, left - 6., h), s, &entries);
+        if self.filters[view].favorites_only {
+            entries.retain(|p| self.favorites.contains(identity(&p.person)))
+        }
+        if button(
+            ui,
+            t,
+            r(end - 217., y + 9., 60., 29.),
+            if self.batch.enabled {
+                "完成"
+            } else {
+                "多选"
+            },
+            self.batch.enabled,
+            true,
+        ) {
+            self.batch = Batch {
+                enabled: !self.batch.enabled,
+                ..Default::default()
+            };
+        }
         let glow = ui.ctx().animate_bool_with_time(
             Id::new("rail-glow"),
             split.hovered() || split.dragged(),
@@ -1588,24 +1772,51 @@ impl Gallery {
                 self.preferences()
             }
         }
-        let f = &mut self.filters[self.idx];
+        let f = &mut self.filters[view];
         let q = f
             .query
             .split_whitespace()
             .map(normalized)
             .collect::<Vec<_>>()
             .join(" ");
-        let entries = s.photos.clone();
-        let person_tabs = !f.band.is_empty();
+        let person_tabs = !f.band.is_empty() && !self.cross;
         let tabs = if person_tabs { 39. } else { 0. };
-        f.update(s.on, s.revision, &entries);
+        let favorite_action = !f.person.is_empty() && palette::member(&f.person).is_some();
+        if favorite_action {
+            let saved = self.favorites.contains(identity(&f.person));
+            if button(
+                ui,
+                t,
+                r(end - 113., y + 52., 98., 29.),
+                if saved {
+                    "取消收藏"
+                } else {
+                    "收藏角色"
+                },
+                saved,
+                true,
+            ) {
+                if let Err(e) = save_favorites(&mut self.favorites, &f.person) {
+                    self.err = e.to_string()
+                }
+            }
+        }
+        let tabs = if self.cross && favorite_action {
+            39.
+        } else {
+            tabs
+        };
+        if self.cross && favorite_action {
+            txt(ui, tx + 16., y + 66., "两款游戏 · 全部类型", 13., t.dim);
+        }
+
         let (bar, changed) = f.bar(
             ui,
             t,
             r(tx + 14., y + 54. + tabs, end - tx - 28., 31.),
-            s.on,
+            s.on || self.cross,
         );
-        let shift = tabs + bar;
+        let mut shift = tabs + bar;
         if changed {
             self.reset_scroll = true;
             f.selected.clear()
@@ -1658,25 +1869,48 @@ impl Gallery {
                 );
             }
         }
-        let mut items: Vec<&Photo> = entries.iter().filter(|p| f.accept(p, &q)).collect();
+        let mut items: Vec<&Photo> = entries.into_iter().filter(|p| f.accept(p, &q)).collect();
         if self.newest {
             items.reverse()
         }
         f.sort(&mut items);
-        let title = if !f.person.is_empty() {
+        if ui
+            .ctx()
+            .input(|i| i.modifiers.command && i.key_pressed(Key::A))
+            && !ui.ctx().wants_keyboard_input()
+        {
+            self.batch.enabled = true;
+        }
+        if self.batch.enabled {
+            task = self.batch.toolbar(
+                ui,
+                t,
+                r(tx + 14., y + 54. + shift, end - tx - 28., 31.),
+                &items,
+                !s.running && !s.blocked,
+            );
+            shift += 36.;
+        }
+        let title = if f.favorites_only {
+            "收藏角色"
+        } else if !f.person.is_empty() {
             &f.person
         } else if !q.is_empty() {
             "搜索结果"
         } else if !f.band.is_empty() {
             name(&f.band)
         } else if f.kind > 0 {
-            labels(s.on)[f.kind - 1]
+            if self.cross {
+                ["卡面", "Q 版小人", "团员卡", "快照"][f.kind - 1]
+            } else {
+                labels(s.on)[f.kind - 1]
+            }
         } else {
             "全部图片"
         };
         line(
             ui,
-            r(tx + 16., y + 10., end - tx - 174., 27.),
+            r(tx + 16., y + 10., end - tx - 240., 27.),
             &format!("{title}    ·    {} 张", items.len()),
             15.,
             t.text,
@@ -1686,8 +1920,10 @@ impl Gallery {
         let area = r(tx + 9., y + 55. + shift, end - tx - 18., h - 62. - shift);
         if items.is_empty() {
             let m = area.center();
-            let empty = s.photos.is_empty();
-            let msg = if s.running {
+            let empty = s.photos.is_empty() && !self.cross && !f.favorites_only;
+            let msg = if f.favorites_only && self.favorites.is_empty() {
+                "还没有收藏角色"
+            } else if s.running {
                 "正在整理图库"
             } else if s.blocked {
                 "请检查图库目录"
@@ -1722,7 +1958,9 @@ impl Gallery {
             center(
                 ui,
                 Rect::from_center_size(m + vec2(0., 21.), vec2(250., 25.)),
-                if empty {
+                if f.favorites_only && self.favorites.is_empty() {
+                    "选中一位角色，点击「收藏角色」"
+                } else if empty {
                     if s.on {
                         "交织的乐章  ·  团员卡与快照"
                     } else {
@@ -1761,16 +1999,16 @@ impl Gallery {
                     task = Some(Task::Sync(false))
                 } else {
                     if has_filters {
-                        self.filters[self.idx].grades.clear();
-                        self.filters[self.idx].stage = 0;
+                        self.filters[view].grades.clear();
+                        self.filters[view].stage = 0;
                     } else {
-                        self.filters[self.idx].reset();
+                        self.filters[view].reset();
                     }
                     self.reset_scroll = true
                 }
             }
         } else {
-            let mut active_path = self.filters[self.idx].selected.clone();
+            let mut active_path = self.filters[view].selected.clone();
             let sel = &mut active_path;
             if !items.iter().any(|p| p.path == *sel) {
                 *sel = items[0].path.clone();
@@ -1815,12 +2053,32 @@ impl Gallery {
                                 .interact(a, ui.id().with(("tile", k)), Sense::click())
                                 .on_hover_cursor(CursorIcon::PointingHand);
                             if resp.clicked() || resp.double_clicked() {
+                                let modifiers = ui.input(|i| i.modifiers);
+                                if self.batch.enabled || modifiers.command || modifiers.shift {
+                                    if !self.batch.enabled {
+                                        self.batch.enabled = true;
+                                        if let Some(first) =
+                                            items.iter().position(|p| p.path == *sel)
+                                        {
+                                            if first != k {
+                                                self.batch.pick(&items, first, false);
+                                            }
+                                        }
+                                    }
+                                    if !resp.double_clicked() {
+                                        self.batch.pick(&items, k, modifiers.shift);
+                                    }
+                                }
                                 *sel = it.path.clone()
                             }
-                            if resp.double_clicked() {
+                            if resp.double_clicked() && !self.batch.enabled {
                                 open = Some(it.path.clone())
                             }
-                            let active = it.path == *sel;
+                            let active = if self.batch.enabled {
+                                self.batch.paths.contains(&it.path)
+                            } else {
+                                it.path == *sel
+                            };
                             if active || resp.hovered() {
                                 ui.painter().rect(
                                     a,
@@ -1845,6 +2103,32 @@ impl Gallery {
                             } else {
                                 icon(ui, "image", pic_area.center(), t.dim)
                             }
+                            if self.batch.enabled {
+                                let b = r(pic_area.left() + 3., pic_area.top() + 3., 18., 18.);
+                                ui.painter().rect(
+                                    b,
+                                    4,
+                                    if active { t.button } else { t.panel },
+                                    Stroke::new(1., t.stroke),
+                                    StrokeKind::Inside,
+                                );
+                                if active {
+                                    ui.painter().add(Shape::line(
+                                        vec![
+                                            b.min + vec2(4., 9.),
+                                            b.min + vec2(8., 13.),
+                                            b.min + vec2(14., 5.),
+                                        ],
+                                        Stroke::new(2., WHITE),
+                                    ));
+                                }
+                            }
+                            if self.cross && self.grid {
+                                let tag = r(pic_area.right() - 89., pic_area.top() + 4., 85., 21.);
+                                ui.painter()
+                                    .rect_filled(tag, 4, t.panel.gamma_multiply(0.94));
+                                center(ui, tag, game(it), 11.5, t.text);
+                            }
                             let x = if self.grid {
                                 a.left() + 8.
                             } else {
@@ -1864,13 +2148,17 @@ impl Gallery {
                                 t.text,
                                 "atitle",
                             );
-                            let by = it.subject();
+                            let by = if self.cross && !self.grid {
+                                format!("{} · {}", game(it), it.subject())
+                            } else {
+                                it.subject()
+                            };
                             line(
                                 ui,
                                 r(x, y + 20., title_width, 19.),
                                 &format!(
                                     "{}  #{}   {}",
-                                    self.filters[self.idx].grade(it),
+                                    self.filters[if self.cross { 2 } else { self.idx }].grade(it),
                                     it.code,
                                     by
                                 ),
@@ -1895,7 +2183,7 @@ impl Gallery {
                     }
                 },
             );
-            self.filters[self.idx].selected = active_path;
+            self.filters[view].selected = active_path;
             if let Some(path) = open {
                 self.result(windows::open(&path))
             }
@@ -1915,7 +2203,7 @@ impl Gallery {
             );
             let item = items
                 .iter()
-                .find(|p| p.path == self.filters[self.idx].selected)
+                .find(|p| p.path == self.filters[view].selected)
                 .copied();
             let mut pane = ui.new_child(
                 UiBuilder::new()
@@ -2373,12 +2661,13 @@ impl Gallery {
                 }
             }
         }
+        let view = if self.cross { 2 } else { self.idx };
         let selected = if self.wizard.is_none() && self.page < 2 {
-            self.filters[self.idx].band.as_str()
+            self.filters[view].band.as_str()
         } else {
             ""
         };
-        let t = palette::animate(ctx, t, selected, &self.filters[self.idx].person, dark);
+        let t = palette::animate(ctx, t, selected, &self.filters[view].person, dark);
         self.cache.begin();
         let active = |libs: &[Library; 2]| libs.iter().any(|l| l.lock().unwrap().running);
         ctx.request_repaint_after(Duration::from_secs(1));

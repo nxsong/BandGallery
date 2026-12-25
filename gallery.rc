@@ -1,8 +1,8 @@
 1 ICON "BandGallery.ico"
 1 24 "Windows.manifest"
 1 VERSIONINFO
- FILEVERSION 1,2,1,0
- PRODUCTVERSION 1,2,1,0
+ FILEVERSION 1,3,0,0
+ PRODUCTVERSION 1,3,0,0
  FILEOS 0x40004
  FILETYPE 1
 BEGIN
@@ -11,9 +11,9 @@ BEGIN
  BLOCK "040904B0"
  BEGIN
   VALUE "FileDescription", "Band Gallery - Rust"
-  VALUE "FileVersion", "1.2.1"
+  VALUE "FileVersion", "1.3.0"
   VALUE "ProductName", "Band Gallery"
-  VALUE "ProductVersion", "1.2.1"
+  VALUE "ProductVersion", "1.3.0"
  END
  END
  BLOCK "VarFileInfo"

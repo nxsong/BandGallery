@@ -410,6 +410,53 @@ impl Job<'_> {
         }
         Ok(i)
     }
+    pub fn pack_selected(&self, paths: &[PathBuf]) -> Result<String> {
+        if paths.is_empty() {
+            return Err("请先选择图片".into());
+        }
+        let dest = safe_child(&self.root, &format!("ZIP/所选图片-{}.zip", stamp()))?;
+        staged(&dest, false, |_, file| {
+            let mut z = zip::ZipWriter::new(file);
+            for (n, path) in paths.iter().enumerate() {
+                check(&self.stop)?;
+                ensure_safe(path)?;
+                let base = path.ancestors().nth(4).ok_or("图片路径无效")?;
+                let rel = path
+                    .strip_prefix(base)?
+                    .to_str()
+                    .ok_or("无法识别图片路径")?
+                    .replace('\\', "/");
+                if rel
+                    .split('/')
+                    .any(|s| matches!(s, "" | "." | "..") || s.contains(':'))
+                {
+                    return Err("图片路径无效".into());
+                }
+                let game = if matches!(
+                    path.parent()
+                        .and_then(Path::file_name)
+                        .and_then(|s| s.to_str()),
+                    Some("カード" | "スナップ")
+                ) {
+                    "交织的乐章"
+                } else {
+                    "少女乐团派对"
+                };
+                z.start_file(
+                    format!("{game}/{rel}"),
+                    zip::write::FileOptions::default()
+                        .compression_method(zip::CompressionMethod::Stored)
+                        .large_file(true),
+                )?;
+                std::io::copy(&mut File::open(path)?, &mut z)?;
+                (self.tell)(Progress::Step("打包所选图片".into(), n + 1, paths.len()));
+            }
+            check(&self.stop)?;
+            z.finish()?.sync_all()?;
+            Ok(())
+        })?;
+        Ok(format!("已打包 {} 张 · {}", paths.len(), dest.display()))
+    }
     pub fn pack(&self) -> Result<String> {
         let i = self.load()?;
         if i.files.is_empty() {

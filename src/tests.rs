@@ -320,3 +320,33 @@ fn check_intervals_and_migration() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn selected_zip_preserves_games_and_cancels_cleanly() -> Result<()> {
+    let root = Sandbox::new("selected");
+    let a = root.0.join("08. MyGO!!!!!/要楽奈/カードイラスト/猫.png");
+    let b = root.0.join("01. MyGO!!!!!/要楽奈/スナップ/猫.png");
+    for p in [&a, &b] {
+        fs::create_dir_all(p.parent().unwrap())?;
+        fs::write(p, png(1))?;
+    }
+    let files = [a, b];
+    let mut get = mock;
+    let job = make(&root, false, &mut get);
+    job.pack_selected(&files)?;
+    let dir = root.0.join("ZIP");
+    let path = fs::read_dir(&dir)?.next().unwrap()?.path();
+    let mut z = zip::ZipArchive::new(fs::File::open(path)?)?;
+    assert_eq!(z.len(), 2);
+    for (i, g) in ["少女乐团派对/", "交织的乐章/"].iter().enumerate() {
+        let mut entry = z.by_index(i)?;
+        assert!(entry.name().starts_with(g));
+        let mut data = vec![];
+        std::io::Read::read_to_end(&mut entry, &mut data)?;
+        assert_eq!(data, png(1));
+    }
+    job.stop.store(true, Ordering::Relaxed);
+    assert!(job.pack_selected(&files).is_err());
+    assert_eq!(fs::read_dir(dir)?.count(), 1);
+    Ok(())
+}

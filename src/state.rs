@@ -107,6 +107,7 @@ pub enum Task {
     Load,
     Sync(bool),
     Pack,
+    Selected(Vec<PathBuf>),
     Move(PathBuf, bool, PathBuf),
 }
 pub fn launch(lib: &Library, ctx: &Context, task: Task) {
@@ -128,6 +129,7 @@ pub fn launch(lib: &Library, ctx: &Context, task: Task) {
             Task::Sync(false) => "检查更新",
             Task::Sync(true) => "全量复查",
             Task::Pack => "按团打包",
+            Task::Selected(_) => "打包所选图片",
             Task::Move(_, true, _) => "复制图库",
             Task::Move(..) => "切换目录",
         };
@@ -189,6 +191,7 @@ pub fn launch(lib: &Library, ctx: &Context, task: Task) {
                     Ok(report)
                 }
                 Task::Pack => job.pack(),
+                Task::Selected(paths) => job.pack_selected(paths),
                 Task::Move(dest, copy, other) => {
                     validate(dest, on, other, copy.then_some(root.as_path()))?;
                     prepare(dest, on)?;
