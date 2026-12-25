@@ -170,17 +170,156 @@ fn interval(ui: &mut Ui, x: f32, y: f32, cur: i64, enabled: bool) -> Option<i64>
     ret
 }
 impl Gallery {
+    fn program_updates(&mut self, ui: &mut Ui, t: Ink, x: f32, y: f32, width: f32) {
+        let end = x + width;
+        let busy = self.updater.busy();
+        box_at(ui, r(x, y, width, 102.), t.panel, t.stroke);
+        txt(
+            ui,
+            x + 22.,
+            y + 30.,
+            concat!("当前版本   v", env!("CARGO_PKG_VERSION")),
+            16.,
+            t.text,
+        );
+        if button(
+            ui,
+            t,
+            r(end - 280., y + 14., 118., 34.),
+            "发布页面",
+            false,
+            true,
+        ) {
+            ui.ctx().open_url(OpenUrl::new_tab(crate::update::RELEASES))
+        }
+        if button(
+            ui,
+            t,
+            r(end - 150., y + 14., 128., 34.),
+            "检查更新",
+            true,
+            !busy,
+        ) {
+            self.updater.start(ui.ctx(), false, true)
+        }
+        let message = if self.updater.message.is_empty() {
+            "从 GitHub 获取正式版"
+        } else {
+            &self.updater.message
+        };
+        line(
+            ui,
+            r(x + 22., y + 56., width - 190., 30.),
+            message,
+            13.,
+            t.dim,
+            "app-status",
+        );
+        if self.updater.release.is_some()
+            && button(
+                ui,
+                t,
+                r(end - 150., y + 55., 128., 32.),
+                "查看新版",
+                false,
+                !busy,
+            )
+        {
+            self.updater.popup = true;
+        }
+        let mut changed = false;
+        let u = &mut self.updater;
+        let (auto, restart) = (u.auto, u.restart);
+        for (i, (title, desc, enabled, value)) in [
+            (
+                "每天自动检查 GitHub 正式版",
+                "程序运行时每天检查一次新版本",
+                true,
+                &mut u.auto,
+            ),
+            (
+                "自动下载并安装",
+                "发现新版后，等图库任务结束再安装",
+                auto,
+                &mut u.install,
+            ),
+            (
+                "更新后自动重启",
+                "安装完成后重新打开邦邦图库",
+                true,
+                &mut u.restart,
+            ),
+            (
+                "启动失败时自动回滚",
+                "新版无法启动时尝试恢复旧版",
+                restart,
+                &mut u.rollback,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let top = y + 112. + i as f32 * 75.;
+            box_at(ui, r(x, top, width, 68.), t.panel, t.stroke);
+            let mut row = ui.new_child(UiBuilder::new().id_salt(("update-pref", i)).max_rect(r(
+                x + 22.,
+                top + 18.,
+                310.,
+                32.,
+            )));
+            changed |= row
+                .add_enabled(enabled, Checkbox::new(value, title))
+                .changed();
+            right_txt(ui, end - 22., top + 34., desc, 13., t.dim);
+        }
+        if changed {
+            self.updater.cancel_automatic_install();
+            self.result(self.updater.save());
+        }
+    }
     pub(super) fn settings_page(&mut self, ui: &mut Ui, t: Ink, w: f32, h: f32) {
         let width = (w - 64.).min(1020.);
         let x = (w - width) / 2.;
         let end = x + width;
+        let top = 96.;
+        let row = ((h - 150.) / 7.).clamp(67., 90.);
+        txt(ui, x, top + 12., "设置", 22., t.text);
+        let pos = x + 72.;
+        ui.painter()
+            .rect_filled(r(pos, top - 5., 202., 34.), 6, t.well);
+        let slide = ui
+            .ctx()
+            .animate_bool_with_time(Id::new("settings-tab"), self.update_tab, 0.17);
+        ui.painter()
+            .rect_filled(r(pos + 3. + 98. * slide, top - 2., 98., 28.), 5, t.active);
+        for (i, label) in ["常规", "程序更新"].into_iter().enumerate() {
+            let rect = r(pos + 3. + 98. * i as f32, top - 2., 98., 28.);
+            let resp = ui
+                .interact(rect, ui.id().with(("settings-tab", i)), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            if resp.clicked() {
+                self.update_tab = i == 1;
+            }
+            center(
+                ui,
+                rect,
+                label,
+                14.,
+                if self.update_tab == (i == 1) {
+                    t.accent
+                } else {
+                    t.text
+                },
+            );
+        }
+        if self.update_tab {
+            self.program_updates(ui, t, x, top + 43., width);
+            return;
+        }
         let libs = self.libs.clone();
         let mut new = libs[0].lock().unwrap();
         let mut old = libs[1].lock().unwrap();
         let free = !(new.running || old.running || new.editing || old.editing);
-        let top = 96.;
-        let row = ((h - 150.) / 7.).clamp(67., 90.);
-        txt(ui, x, top + 12., "设置", 22., t.text);
         if button(
             ui,
             t,

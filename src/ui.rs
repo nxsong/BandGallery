@@ -764,6 +764,7 @@ pub struct Gallery {
     ask_close: bool,
     remember: bool,
     page: usize,
+    update_tab: bool,
     filters: [Filter; 3],
     cross: bool,
     favorites: BTreeSet<String>,
@@ -809,6 +810,7 @@ impl Gallery {
             ask_close: false,
             remember: false,
             page: 0,
+            update_tab: false,
             filters: Default::default(),
             cross: false,
             favorites: load_favorites(),
@@ -2361,80 +2363,6 @@ impl Gallery {
                     } else {
                         txt(ui, x + 182., y, v, 14., t.text);
                     }
-                }
-                rule(ui, x, y + 287., b, 1., t.stroke);
-                txt(ui, x, y + 323., "程序更新", 15., t.text);
-                let check = ui.put(
-                    r(x + 158., y + 306., 245., 34.),
-                    Checkbox::new(&mut self.updater.auto, "每天自动检查 GitHub 正式版"),
-                );
-                let mut changed = check.changed();
-                let area = r(x, y + 394., b, 36.);
-                let mut controls =
-                    ui.new_child(UiBuilder::new().id_salt("upgrade-options").max_rect(area));
-                controls.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 22.;
-                    changed |= ui
-                        .add_enabled(
-                            self.updater.auto,
-                            Checkbox::new(&mut self.updater.install, "自动下载并安装"),
-                        )
-                        .changed();
-                    changed |= ui
-                        .checkbox(&mut self.updater.restart, "更新后自动重启")
-                        .changed();
-                    changed |= ui
-                        .add_enabled(
-                            self.updater.restart,
-                            Checkbox::new(&mut self.updater.rollback, "启动失败时自动回滚"),
-                        )
-                        .changed();
-                });
-                if changed {
-                    self.updater.cancel_automatic_install();
-                    self.result(self.updater.save());
-                }
-
-                let busy = self.updater.busy();
-                if button(
-                    ui,
-                    t,
-                    r(end - 275., y + 305., 128., 35.),
-                    "发布页面",
-                    false,
-                    true,
-                ) {
-                    ui.ctx().open_url(OpenUrl::new_tab(crate::update::RELEASES))
-                }
-                if button(
-                    ui,
-                    t,
-                    r(end - 135., y + 305., 135., 35.),
-                    "检查更新",
-                    true,
-                    !busy,
-                ) {
-                    self.updater.start(ui.ctx(), false, true)
-                }
-                line(
-                    ui,
-                    r(x, y + 350., b - 171., 30.),
-                    &self.updater.message,
-                    13.,
-                    t.dim,
-                    "app-status",
-                );
-                if self.updater.release.is_some()
-                    && button(
-                        ui,
-                        t,
-                        r(end - 135., y + 349., 135., 32.),
-                        "查看新版",
-                        false,
-                        !busy,
-                    )
-                {
-                    self.updater.popup = true
                 }
             }
         }
