@@ -1,0 +1,58 @@
+name: Windows release
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and test
+        shell: pwsh
+        run: |
+          $sdk = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$sdk) { throw "Windows SDK missing" }
+          $env:PATH = "$($sdk.DirectoryName);$env:PATH"
+          cargo test --locked
+          if ($LASTEXITCODE) { exit 1 }
+          cargo build --release --locked
+          if ($LASTEXITCODE) { exit 1 }
+          $version = (cargo metadata --format-version 1 --no-deps --locked | ConvertFrom-Json).packages[0].version
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Expected stable version" }
+          New-Item -Type Directory dist
+          Copy-Item target/release/band-gallery.exe dist/BandGallery.exe
+          $sha = (Get-FileHash dist/BandGallery.exe -Algorithm SHA256).Hash.ToLower()
+          "$sha  BandGallery.exe" | Set-Content dist/SHA256.txt -Encoding ascii
+          Copy-Item ThirdPartyNotices.txt,README.md dist
+          Compress-Archive -Path dist/* -DestinationPath "dist/BandGallery-$version-Windows-x64.zip"
+          $version | Set-Content dist/version.txt -Encoding ascii
+          Copy-Item RELEASE.md dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: dist/
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64
+      - name: Publish a new stable version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version=$(tr -d '\r\n' < version.txt)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          if gh release view "v$version" >/dev/null 2>&1; then exit 0; fi
+          gh release create "v$version" BandGallery.exe SHA256.txt BandGallery-*-Windows-x64.zip --target "$GITHUB_SHA" --title "邦邦图库 v$version" --notes-file RELEASE.md
