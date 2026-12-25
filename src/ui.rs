@@ -1194,6 +1194,14 @@ impl Gallery {
                         );
                         x + 35.
                     } else if k.is_empty() {
+                        if let Some(member) = palette::member(label) {
+                            ui.painter().circle(
+                                pos2(x - 10., y),
+                                3.4,
+                                member.primary(),
+                                Stroke::new(0.6, t.text.gamma_multiply(0.3)),
+                            );
+                        }
                         x
                     } else {
                         x + 26.
@@ -2017,7 +2025,7 @@ impl Gallery {
                     WHITE,
                 );
                 txt(ui, x + 76., y + 20., "邦邦图库   Band Gallery", 23., t.text);
-                txt(ui, x + 76., y + 50., "1.1", 14., t.dim);
+                txt(ui, x + 76., y + 50., crate::update::VERSION, 14., t.dim);
                 let other = self.libs[1 - self.idx].lock().unwrap().stats.bytes;
                 let (old, new) = if s.on {
                     (other, s.stats.bytes)
@@ -2072,9 +2080,33 @@ impl Gallery {
                     r(x + 158., y + 306., 245., 34.),
                     Checkbox::new(&mut self.updater.auto, "每天自动检查 GitHub 正式版"),
                 );
-                if check.changed() {
-                    self.result(self.updater.save())
+                let mut changed = check.changed();
+                let area = r(x, y + 394., b, 36.);
+                let mut controls =
+                    ui.new_child(UiBuilder::new().id_salt("upgrade-options").max_rect(area));
+                controls.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 22.;
+                    changed |= ui
+                        .add_enabled(
+                            self.updater.auto,
+                            Checkbox::new(&mut self.updater.install, "自动下载并安装"),
+                        )
+                        .changed();
+                    changed |= ui
+                        .checkbox(&mut self.updater.restart, "更新后自动重启")
+                        .changed();
+                    changed |= ui
+                        .add_enabled(
+                            self.updater.restart,
+                            Checkbox::new(&mut self.updater.rollback, "启动失败时自动回滚"),
+                        )
+                        .changed();
+                });
+                if changed {
+                    self.updater.cancel_automatic_install();
+                    self.result(self.updater.save());
                 }
+
                 let busy = self.updater.busy();
                 if button(
                     ui,
@@ -2126,19 +2158,42 @@ impl Gallery {
             return;
         };
         let mut dismiss = false;
-        let resp=Modal::new(Id::new("software-update")).show(ctx,|ui|{
-          ui.set_width(440.);ui.spacing_mut().item_spacing.y=12.;
-          ui.heading(format!("邦邦图库  v{}",v.version));
-          if let Some(folder)=self.updater.folder.clone(){
-            ui.label("下载完成，SHA-256 校验通过。退出程序后，用新下载的 BandGallery.exe 替换旧文件。");
-            ui.label(folder.display().to_string());
-            if ui.button("打开下载目录").clicked(){self.result(windows::open(&folder))}
-          }else{
-            ScrollArea::vertical().max_height(182.).show(ui,|ui|{ui.label(&v.notes);});
-            ui.label(format!("从 GitHub 下载  ·  {}  ·  不会自动运行",size(v.len)));
-            if ui.button("下载 Windows 版").clicked(){self.updater.start(ctx,true,true);dismiss=true}
-          }
-          if ui.button("关闭").clicked(){dismiss=true}
+        let resp = Modal::new(Id::new("software-update")).show(ctx, |ui| {
+            ui.set_width(440.);
+            ui.spacing_mut().item_spacing.y = 12.;
+            ui.heading(format!("邦邦图库  v{}", v.version));
+            if let Some(folder) = self.updater.folder.clone() {
+                ui.label(&self.updater.message);
+                if ui.button("重试安装").clicked() {
+                    self.updater.pending = true;
+                    dismiss = true;
+                }
+                ui.label(folder.display().to_string());
+                if ui.button("打开下载目录").clicked() {
+                    self.result(windows::open(&folder))
+                }
+            } else {
+                ScrollArea::vertical().max_height(182.).show(ui, |ui| {
+                    ui.label(&v.notes);
+                });
+                ui.label(format!(
+                    "从 GitHub 下载  ·  {}  ·  {}",
+                    size(v.len),
+                    if self.updater.restart {
+                        "安装完成后重启"
+                    } else {
+                        "安装完成后退出"
+                    }
+                ));
+                ui.label("图库任务结束后安装，保留原有设置和图片。");
+                if ui.button("立即更新").clicked() {
+                    self.updater.start(ctx, true, true);
+                    dismiss = true
+                }
+            }
+            if ui.button("关闭").clicked() {
+                dismiss = true
+            }
         });
         if dismiss || resp.should_close() {
             self.updater.popup = false
@@ -2286,12 +2341,44 @@ impl Gallery {
             ctx,
             !self.first_launch && !self.closing && self.wizard.is_none(),
         );
+        if self.updater.pending
+            && !self.closing
+            && !self.ask_close
+            && self.editor.is_none()
+            && self.wizard.is_none()
+            && self.err.is_empty()
+        {
+            let mut a = self.libs[0].lock().unwrap();
+            let mut b = self.libs[1].lock().unwrap();
+            if !a.running && !b.running && !a.editing && !b.editing {
+                self.updater.pending = false;
+                if let (Some(folder), Some(release)) = (&self.updater.folder, &self.updater.release)
+                {
+                    match crate::install::prepare(
+                        folder,
+                        release,
+                        self.updater.restart,
+                        self.updater.rollback,
+                    ) {
+                        Ok(()) => {
+                            a.editing = true;
+                            b.editing = true;
+                            self.closing = true;
+                        }
+                        Err(e) => {
+                            self.updater.message = format!("无法自动安装 · {e}");
+                            self.updater.popup = true;
+                        }
+                    }
+                }
+            }
+        }
         let selected = if self.wizard.is_none() && self.page < 2 {
             self.filters[self.idx].band.as_str()
         } else {
             ""
         };
-        let t = palette::animate(ctx, t, selected, dark);
+        let t = palette::animate(ctx, t, selected, &self.filters[self.idx].person, dark);
         self.cache.begin();
         let active = |libs: &[Library; 2]| libs.iter().any(|l| l.lock().unwrap().running);
         ctx.request_repaint_after(Duration::from_secs(1));
@@ -2408,7 +2495,14 @@ impl Gallery {
                 );
 
                 rule(ui, w - 79., y - 6., 1., 12., t.stroke);
-                right_txt(ui, w - 16., y, "v1.1", 12.5, t.dim);
+                right_txt(
+                    ui,
+                    w - 16.,
+                    y,
+                    concat!("v", env!("CARGO_PKG_VERSION")),
+                    12.5,
+                    t.dim,
+                );
                 if s.running {
                     rule(ui, 16., h - 35., (w - 32.) * s.pct, 2., t.accent)
                 }
@@ -2467,7 +2561,8 @@ impl Gallery {
 #[cfg(windows)]
 impl eframe::App for Gallery {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
-        self.paint(ctx)
+        self.paint(ctx);
+        crate::install::notify();
     }
 }
 

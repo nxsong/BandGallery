@@ -2,6 +2,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 mod archive;
+mod install;
 #[cfg(windows)]
 mod net;
 mod photos;
@@ -13,7 +14,7 @@ mod update;
 mod windows;
 #[cfg(windows)]
 fn main() {
-    if let Err(e) = windows::run() {
+    if let Err(e) = windows::run().and_then(|_| install::finish()) {
         windows::alert(&format!("启动失败 · {e}"))
     }
 }

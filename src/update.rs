@@ -25,7 +25,7 @@ impl Release {
             self.version
         )
     }
-    fn verify(&self, bytes: &[u8]) -> Result<()> {
+    pub(crate) fn verify(&self, bytes: &[u8]) -> Result<()> {
         if bytes.len() as u64 != self.len
             || !bytes.starts_with(b"MZ")
             || format!("sha256:{:x}", Sha256::digest(bytes)) != self.hash
@@ -113,6 +113,10 @@ fn fetch(_: Option<Release>) -> Result<Outcome> {
 }
 pub struct Updater {
     pub auto: bool,
+    pub install: bool,
+    pub restart: bool,
+    pub rollback: bool,
+    pub pending: bool,
     pub message: String,
     pub release: Option<Release>,
     pub folder: Option<PathBuf>,
@@ -126,6 +130,9 @@ impl Updater {
         let prefs = config(true)
             .and_then(|f| read(&f.with_file_name("updates.txt")))
             .unwrap_or_default();
+        Self::from_preferences(&prefs)
+    }
+    fn from_preferences(prefs: &str) -> Self {
         let mut fields = prefs.split_whitespace();
         let auto = fields.next() != Some("off");
         let next = fields
@@ -135,6 +142,10 @@ impl Updater {
             .min(now() + 86400);
         Self {
             auto,
+            install: fields.next() == Some("1"),
+            restart: fields.next() != Some("0"),
+            rollback: fields.next() != Some("0"),
+            pending: false,
             next,
             message: "".into(),
             release: None,
@@ -147,12 +158,20 @@ impl Updater {
     pub fn save(&self) -> Result<()> {
         write(
             &config(true)?.with_file_name("updates.txt"),
-            format!("{} {}", if self.auto { "on" } else { "off" }, self.next).as_bytes(),
+            format!(
+                "{} {} {} {} {}",
+                if self.auto { "on" } else { "off" },
+                self.next,
+                self.install as u8,
+                self.restart as u8,
+                self.rollback as u8
+            )
+            .as_bytes(),
             true,
         )
     }
     pub fn busy(&self) -> bool {
-        self.rx.is_some()
+        self.rx.is_some() || self.pending
     }
     pub fn start(&mut self, ctx: &egui::Context, download: bool, manual: bool) {
         if self.busy() {
@@ -181,6 +200,13 @@ impl Updater {
             ctx.request_repaint();
         });
     }
+    pub fn cancel_automatic_install(&mut self) {
+        if !self.manual && self.pending && !(self.auto && self.install) {
+            self.pending = false;
+            self.message = "已下载，未安装".into();
+            self.popup = true;
+        }
+    }
     pub fn tick(&mut self, ctx: &egui::Context, ready: bool) {
         if let Some(rx) = &self.rx {
             let outcome = match rx.try_recv() {
@@ -202,11 +228,16 @@ impl Updater {
                     }
                     self.release = r;
                     self.popup = self.release.is_some() && (self.manual || self.folder.is_none());
+                    if self.popup && self.auto && self.install && !self.manual {
+                        self.popup = false;
+                        self.start(ctx, true, false);
+                    }
                 }
                 Ok(Outcome::Saved(dir)) => {
-                    self.message = "SHA-256 校验通过，请打开目录并在退出后替换旧程序。".into();
+                    self.pending = self.manual || (self.auto && self.install);
+                    self.message = "校验通过，等待图库空闲后安装。".into();
                     self.folder = Some(dir);
-                    self.popup = true;
+                    self.popup = !self.pending;
                 }
                 Err(e) => {
                     self.next = now() + 3600;
@@ -218,14 +249,30 @@ impl Updater {
                 self.message = format!("无法保存更新偏好 · {e}")
             }
         }
-        if ready && self.auto && now() >= self.next && !self.popup {
+        if ready && self.auto && now() >= self.next && !self.popup && !self.busy() {
             self.start(ctx, false, false)
         }
     }
 }
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    pub(crate) fn mock_release() -> Release {
+        parse(fixture("99.1.0").to_string().as_bytes())
+            .unwrap()
+            .unwrap()
+    }
     use super::*;
+    #[test]
+    fn upgrade_preferences() {
+        let p = Updater::from_preferences("on 123");
+        assert!(p.auto && !p.install && p.restart && p.rollback);
+        let mut p = Updater::from_preferences("on 123 1 0 0");
+        assert!(p.install && !p.restart && !p.rollback);
+        p.pending = true;
+        p.auto = false;
+        p.cancel_automatic_install();
+        assert!(!p.pending);
+    }
     fn fixture(v: &str) -> serde_json::Value {
         serde_json::json!({"tag_name":format!("v{v}"),"draft":false,"prerelease":false,"body":"更新说明","assets":[{"name":"BandGallery.exe","size":4,"state":"uploaded","digest":format!("sha256:{:x}",Sha256::digest(b"MZ12")),"browser_download_url":format!("https://github.com/{REPO}/releases/download/v{v}/BandGallery.exe")}]})
     }

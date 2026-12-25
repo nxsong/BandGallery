@@ -28,6 +28,78 @@ pub(super) fn color(band: &str) -> Option<BandColor> {
     Some(BandColor(primary, secondary))
 }
 
+pub(super) fn member(person: &str) -> Option<BandColor> {
+    let c = match person.split('（').next()? {
+        "戸山香澄" => 0xff5522,
+        "花園たえ" => 0x0077dd,
+        "牛込りみ" => 0xff55bb,
+        "山吹沙綾" => 0xffcc11,
+        "市ヶ谷有咲" => 0xaa66dd,
+        "美竹蘭" => 0xee0022,
+        "青葉モカ" => 0x00ccaa,
+        "上原ひまり" => 0xff9999,
+        "宇田川巴" => 0xbb0033,
+        "羽沢つぐみ" => 0xffee88,
+        "丸山彩" => 0xff88bb,
+        "氷川日菜" => 0x55ddee,
+        "白鷺千聖" => 0xffeeaa,
+        "大和麻弥" => 0x99dd88,
+        "若宮イヴ" => 0xddbbff,
+        "湊友希那" => 0x881188,
+        "氷川紗夜" => 0x00aabb,
+        "今井リサ" => 0xdd2200,
+        "宇田川あこ" => 0xdd0088,
+        "白金燐子" => 0xbbbbbb,
+        "弦巻こころ" => 0xffee22,
+        "瀬田薫" => 0xaa33cc,
+        "北沢はぐみ" => 0xff9922,
+        "松原花音" => 0x44ddff,
+        "奥沢美咲" => 0x006599,
+        "倉田ましろ" => 0x6677cc,
+        "桐ヶ谷透子" => 0xee6666,
+        "広町七深" => 0xee7744,
+        "二葉つくし" => 0xee7788,
+        "八潮瑠唯" => 0x669988,
+        "和奏レイ" => 0xcc0000,
+        "朝日六花" => 0xaaee22,
+        "佐藤ますき" => 0xeebb44,
+        "鳰原令王那" => 0xff99bb,
+        "珠手ちゆ" => 0x00bbff,
+        "高松燈" => 0x77bbdd,
+        "千早愛音" => 0xff8899,
+        "要楽奈" => 0x77dd77,
+        "長崎そよ" => 0xffdd88,
+        "椎名立希" => 0x7777aa,
+        "三角初華" => 0xbb9955,
+        "若葉睦" => 0x779977,
+        "八幡海鈴" => 0x335566,
+        "祐天寺にゃむ" => 0xaa4477,
+        "豊川祥子" => 0x7799cc,
+        "仲町あられ" => 0xffee55,
+        "宮永ののか" => 0xffbbcc,
+        "峰月律" => 0x4477cc,
+        "藤都子" => 0x9977cc,
+        "千石ユノ" => 0xee5577,
+        "汐見蛍" => 0x99ff99,
+        "伊沢なつめ" => 0xff4444,
+        "琴平凪" => 0x5555ff,
+        "浜崎まほろ" => 0x77ffff,
+        "和泉朋花" => 0xee99ee,
+        "須賀蕾叶" => 0xff7700,
+        "馬橋心玖" => 0x22ccff,
+        "矢倉蓬咲" => 0x448888,
+        "梅里ちえり" => 0xff55aa,
+        "四宮寧月" => 0x9999ff,
+        "ミッシェル" => 0xdd33cc,
+        _ => return None,
+    };
+    Some(BandColor(c, c))
+}
+fn selection(band: &str, person: &str) -> Option<BandColor> {
+    let team = color(band)?;
+    Some(member(person).unwrap_or(team))
+}
+
 fn luminance(c: C) -> f32 {
     let lin = |n: u8| {
         let v = n as f32 / 255.;
@@ -130,8 +202,12 @@ impl Fade {
         (current, current != next)
     }
 }
-pub(super) fn animate(ctx: &Context, t: Ink, band: &str, dark: bool) -> Ink {
-    let next = Tint::target(Ink::new(if dark { 1. } else { 0. }), color(band), dark);
+pub(super) fn animate(ctx: &Context, t: Ink, band: &str, person: &str, dark: bool) -> Ink {
+    let next = Tint::target(
+        Ink::new(if dark { 1. } else { 0. }),
+        selection(band, person),
+        dark,
+    );
     let now = ctx.input(|i| i.time);
     let (value, moving) = ctx.data_mut(|d| {
         d.get_temp_mut_or_insert_with(Id::new("band-fade"), || Fade {
@@ -191,4 +267,26 @@ mod tests {
             }
         }
     }
+}
+
+#[test]
+fn member_coverage() {
+    use crate::sites::{member as full, BANDS, ON};
+    for i in 0..60 {
+        let c = member(full(i)).unwrap();
+        assert_eq!(selection(BANDS[i / 5], full(i)), Some(c));
+        if i >= 35 {
+            assert_eq!(selection(ON[i / 5 - 7], full(i)), Some(c));
+        }
+        for dark in [true, false] {
+            let t = Ink::new(if dark { 1. } else { 0. });
+            let ink = Tint::target(t, Some(c), dark).apply(t);
+            assert!(ratio(ink.accent, ink.active) >= 4.5 && ratio(WHITE, ink.button) >= 4.5);
+        }
+    }
+    assert_eq!(selection(ON[0], "要楽奈").unwrap().primary(), rgb(0x77dd77));
+    assert_eq!(selection(ON[1], "若葉睦").unwrap().primary(), rgb(0x779977));
+    assert_eq!(selection(ON[0], "多人"), color(ON[0]));
+    assert_eq!(selection(ON[5], "多人"), None);
+    assert_eq!(selection(ON[0], ""), color(ON[0]));
 }

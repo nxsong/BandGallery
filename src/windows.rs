@@ -25,18 +25,28 @@ pub fn alert(s: &str) {
         );
     }
 }
+struct Instance(HANDLE);
+impl Drop for Instance {
+    fn drop(&mut self) {
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
 pub fn run() -> Result<()> {
-    unsafe {
-        // The mutex is held for the process lifetime, including when the window is hidden.
+    let _instance = unsafe {
+        // Release after the UI loop returns, before starting the new version.
         let handle = CreateMutexW(null(), 1, wide(r"Local\GarupaCollection_482796").as_ptr());
         if handle.is_null() {
             return Err(std::io::Error::last_os_error().into());
         }
+        let instance = Instance(handle);
         if GetLastError() == ERROR_ALREADY_EXISTS {
             alert("邦邦图库正在运行，请查看系统托盘。使用 Rust 版前请先退出旧版。");
             return Ok(());
         }
-    }
+        instance
+    };
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../Brand.png"))?;
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
