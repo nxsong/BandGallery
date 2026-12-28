@@ -381,3 +381,65 @@ fn dates_and_single_download() -> Result<()> {
     make(&root, true, &mut fail).dates()?;
     Ok(())
 }
+
+#[test]
+fn cached_scope_and_repair() -> Result<()> {
+    let p = Sandbox::new("cached-scope");
+    let hits = std::cell::Cell::new(0);
+    let new = std::cell::Cell::new(false);
+    let mut get = |u: &str| -> Result<Vec<u8>> {
+        if u.contains("/cards/") {
+            hits.set(hits.get() + 1);
+            let page = u
+                .split_once("?page=")
+                .map_or(1, |(_, n)| n.parse::<usize>().unwrap());
+            let id = if new.get() && page == 1 { 7 } else { page };
+            let who = if id == 5 || id == 7 {
+                "Raana-Kaname"
+            } else {
+                "Anon-Chihaya"
+            };
+            return Ok(
+                format!("<a href='/card/{id}/{who}-Test/'>card</a><a href='?page=6'>6</a>")
+                    .into_bytes(),
+            );
+        }
+        if u.contains("/card/") {
+            let id = u.split("/card/").nth(1).unwrap().split('/').next().unwrap();
+            return Ok(format!("<title>★★★</title><tr><td>Title</td><td>縁側</td></tr><a href='//i.bandori.party/u/c/art/{id}.png'></a>").into_bytes());
+        }
+        Ok(png(u
+            .split('/')
+            .last()
+            .unwrap()
+            .split('.')
+            .next()
+            .unwrap()
+            .parse()?))
+    };
+    let mut job = make(&p, false, &mut get);
+    job.mask = 1 << 36;
+    job.sync(false)?;
+    assert_eq!(hits.replace(0), 6);
+    job.mask = 1 << 37;
+    job.sync(false)?;
+    assert_eq!(hits.replace(0), 2);
+    let path = job
+        .load()?
+        .entries
+        .into_iter()
+        .find(|v| v.code == "0005")
+        .unwrap()
+        .path;
+    fs::remove_file(&path)?;
+    job.sync(false)?;
+    assert_eq!(hits.replace(0), 2);
+    assert!(path.exists());
+    new.set(true);
+    job.sync(false)?;
+    assert_eq!(hits.replace(0), 3);
+    assert!(job.load()?.entries.iter().any(|v| v.code == "0007"));
+    job.sync(true)?;
+    assert_eq!(hits.replace(0), 6);
+    Ok(())
+}

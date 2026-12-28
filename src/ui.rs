@@ -139,7 +139,7 @@ fn arrival(ctx: &Context, id: Id, key: usize) -> f32 {
 }
 fn box_at(ui: &Ui, a: Rect, c: C, b: C) {
     ui.painter()
-        .rect(a, 8, c, Stroke::new(1., b), StrokeKind::Inside);
+        .rect(a, 8, c, Stroke::new(1.0_f32, b), StrokeKind::Inside);
 }
 fn right_txt(ui: &Ui, x: f32, y: f32, s: &str, font: f32, c: C) {
     ui.painter().text(
@@ -164,7 +164,7 @@ fn rule(ui: &Ui, x: f32, y: f32, w: f32, h: f32, c: C) {
 }
 fn icon(ui: &Ui, k: &str, m: Pos2, c: C) {
     let p = ui.painter();
-    let st = Stroke::new(1.35, c);
+    let st = Stroke::new(1.35_f32, c);
     let a = |x, y| m + vec2(x, y);
     let l = |x, y, u, v| {
         p.line_segment([a(x, y), a(u, v)], st);
@@ -178,6 +178,38 @@ fn icon(ui: &Ui, k: &str, m: Pos2, c: C) {
         );
     };
     match k {
+        "卡面" => {
+            b(-7., -5.5, 14., 11.);
+            p.circle_filled(a(-3.5, -2.), 1.3, c);
+            l(-6., 4., -1., -0.5);
+            l(-1., -0.5, 1., 1.);
+            l(1., 1., 4., -2.);
+            l(4., -2., 7., 1.);
+        }
+        "Q 版小人" => {
+            p.circle_stroke(a(0., -2.), 5., st);
+            p.circle_filled(a(-2., -2.), 0.85, c);
+            p.circle_filled(a(2., -2.), 0.85, c);
+            l(-2., 3., -4., 7.);
+            l(2., 3., 4., 7.);
+            l(-4., 7., 4., 7.);
+            l(-2., 4., -6., 3.);
+            l(2., 4., 6., 3.);
+        }
+        "团员卡" => {
+            b(-5.5, -7., 11., 14.);
+            p.circle_stroke(a(0., -2.), 2.1, st);
+            l(-3., 4., -1.5, 2.);
+            l(-1.5, 2., 1.5, 2.);
+            l(1.5, 2., 3., 4.);
+        }
+        "快照" => {
+            b(-7., -4., 14., 10.);
+            p.circle_stroke(a(0., 1.), 3., st);
+            l(-3., -4., -2., -6.);
+            l(-2., -6., 2., -6.);
+            l(2., -6., 3., -4.);
+        }
         "search" => {
             p.circle_stroke(a(-1.6, -1.6), 5., st);
             l(2., 2., 7., 7.);
@@ -352,7 +384,7 @@ fn button(ui: &mut Ui, t: Ink, a: Rect, label: &str, main: bool, enabled: bool) 
         a,
         5,
         fill,
-        Stroke::new(1., if main && enabled { fill } else { t.stroke }),
+        Stroke::new(1.0_f32, if main && enabled { fill } else { t.stroke }),
         StrokeKind::Inside,
     );
     center(ui, a, label, 14., fg);
@@ -514,14 +546,20 @@ fn member_order(name: &str) -> usize {
 }
 fn priority(v: &str) -> u16 {
     match v {
-        "★1" | "N" => 1,
-        "★2" | "R" => 2,
-        "★3" | "SR" => 3,
-        "★4" | "SSR" => 4,
-        "★5" | "UR" => 5,
-        "BD" => 100,
-        "EX" => 101,
-        _ => 102,
+        "★1" => 1,
+        "★2" => 2,
+        "★3" => 3,
+        "★4" => 4,
+        "★5" => 5,
+        "N" => 6,
+        "R" => 7,
+        "SR" => 8,
+        "SSR" => 9,
+        "UR" => 10,
+        "BD" => 11,
+        "EX" => 12,
+        "未知" => 100,
+        _ => 90,
     }
 }
 impl Filter {
@@ -544,9 +582,7 @@ impl Filter {
                     self.lookup.insert(p.code.clone(), p.rarity.clone());
                 }
             }
-            for n in 1..=5 {
-                types.insert(format!("★{n}"));
-            }
+            types.extend(photos.iter().map(|p| self.grade(p).to_string()));
         }
         if photos.iter().any(|p| self.grade(p) == "未知") {
             types.insert("未知".into());
@@ -596,7 +632,7 @@ impl Filter {
                 if rank >= 100 || self.order == 2 {
                     rank
                 } else {
-                    10 - rank
+                    100 - rank
                 }
             })
         }
@@ -638,7 +674,7 @@ impl Filter {
                 } else {
                     t.panel
                 },
-                Stroke::new(1., if active { t.accent } else { t.stroke }),
+                Stroke::new(1.0_f32, if active { t.accent } else { t.stroke }),
                 StrokeKind::Inside,
             );
             center(ui, a, v, 13., if active { t.accent } else { t.text });
@@ -655,7 +691,8 @@ impl Filter {
             }
             changed = true;
         }
-        let need = if on { 111. } else { 221. };
+        let show_stage = !on && self.kind != 2;
+        let need = if show_stage { 221. } else { 111. };
         if x + need > rect.right() {
             y += 34.;
         }
@@ -663,7 +700,7 @@ impl Filter {
             ui.new_child(UiBuilder::new().max_rect(r(rect.right() - need, y - 1., need, 31.)));
         child.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.;
-            if !on {
+            if show_stage {
                 let options = ["全部状态", "特训前", "特训后"];
                 ComboBox::from_id_salt("stage")
                     .width(104.)
@@ -705,21 +742,46 @@ impl Filter {
         (y - rect.top() + 37., changed)
     }
 
+    fn kind_index(&self, p: &Photo) -> usize {
+        if self.other_revision.is_some() {
+            match p.kind.as_str() {
+                "卡面" => 1,
+                "Q 版小人" => 2,
+                "团员卡" => 3,
+                _ => 4,
+            }
+        } else {
+            p.extra as usize + 1
+        }
+    }
+    fn available(&mut self, entries: &[&Photo], q: &str) -> [usize; 5] {
+        let prev = self.kind;
+        self.kind = 0;
+        let grades = std::mem::take(&mut self.grades);
+        let mut counts = [0; 5];
+        let mut types = BTreeSet::new();
+        for p in entries.iter().copied().filter(|p| self.accept(p, q)) {
+            let k = self.kind_index(p);
+            counts[0] += 1;
+            counts[k] += 1;
+            if prev == 0 || prev == k {
+                types.insert(self.grade(p));
+            }
+        }
+        let levels: Vec<_> = types.into_iter().map(str::to_owned).collect();
+        self.kind = prev;
+        self.levels = levels;
+        self.levels.sort_by_key(|v| priority(v));
+        self.grades = grades
+            .into_iter()
+            .filter(|v| self.levels.contains(v))
+            .collect();
+        counts
+    }
     fn accept(&self, p: &Photo, q: &str) -> bool {
         (self.band.is_empty() || name(&self.band) == name(&p.band))
             && (self.person.is_empty() || identity(&self.person) == identity(&p.person))
-            && (self.kind == 0
-                || self.kind
-                    == if self.other_revision.is_some() {
-                        match p.kind.as_str() {
-                            "卡面" => 1,
-                            "Q 版小人" => 2,
-                            "团员卡" => 3,
-                            _ => 4,
-                        }
-                    } else {
-                        p.extra as usize + 1
-                    })
+            && (self.kind == 0 || self.kind == self.kind_index(p))
             && (self.grades.is_empty() || self.grades.contains(self.grade(p)))
             && (self.stage == 0 || p.stage == self.stage)
             && q.split_whitespace().all(|term| p.key.contains(term))
@@ -792,7 +854,7 @@ pub struct Gallery {
     ask_close: bool,
     remember: bool,
     page: usize,
-    update_tab: bool,
+    settings_tab: usize,
     queued: Vec<(usize, Task)>,
     filters: [Filter; 3],
     cross: bool,
@@ -840,7 +902,7 @@ impl Gallery {
             ask_close: false,
             remember: false,
             page: 0,
-            update_tab: false,
+            settings_tab: 0,
             queued: vec![],
             filters: Default::default(),
             cross: false,
@@ -1037,7 +1099,7 @@ impl Gallery {
                 boxr,
                 5,
                 t.panel,
-                Stroke::new(1., if focused { t.accent } else { t.stroke }),
+                Stroke::new(1.0_f32, if focused { t.accent } else { t.stroke }),
                 StrokeKind::Inside,
             );
             icon(ui, "search", pos2(mid + 17., 22.), t.dim);
@@ -1086,7 +1148,7 @@ impl Gallery {
                 p.rect_stroke(
                     r(mid + sw - 51., 13., 44., 18.),
                     3,
-                    Stroke::new(1., t.stroke),
+                    Stroke::new(1.0_f32, t.stroke),
                     StrokeKind::Inside,
                 );
                 center(ui, r(mid + sw - 51., 13., 44., 18.), "Ctrl+F", 11., t.dim);
@@ -1112,7 +1174,7 @@ impl Gallery {
             return;
         }
         let mut x = 12.;
-        for (i, label) in ["图库", "下载任务", "设置", "关于"].iter().enumerate() {
+        for (i, label) in ["图库", "下载任务", "设置"].iter().enumerate() {
             let tw = if i == 1 { 82. } else { 56. };
             let a = r(x, 45., tw, 31.);
             let rsp = ui
@@ -1134,11 +1196,8 @@ impl Gallery {
 
             x += tw + 1.;
         }
-        let pos = ctx.animate_value_with_time(
-            Id::new("tab-line"),
-            [40., 110., 180., 237.][self.page],
-            0.17,
-        );
+        let pos =
+            ctx.animate_value_with_time(Id::new("tab-line"), [40., 110., 180.][self.page], 0.17);
         p.rect_filled(r(pos - 10., 73., 20., 3.), 2, t.accent);
         if self.page >= 2 {
             return;
@@ -1155,7 +1214,7 @@ impl Gallery {
             track,
             10,
             t.well.lerp_to_gamma(t.button, amount),
-            Stroke::new(1., if self.cross { t.button } else { t.dim }),
+            Stroke::new(1.0_f32, if self.cross { t.button } else { t.dim }),
             StrokeKind::Inside,
         );
         p.circle_filled(
@@ -1184,7 +1243,7 @@ impl Gallery {
                 r(start, 45., 242., 30.),
                 6,
                 t.panel,
-                Stroke::new(1., t.stroke),
+                Stroke::new(1.0_f32, t.stroke),
                 StrokeKind::Inside,
             );
             let game = ctx.animate_bool_with_time(Id::new("game-switch"), self.idx == 0, 0.19);
@@ -1364,7 +1423,7 @@ impl Gallery {
                             pos2(x + 24., y),
                             3.7,
                             c,
-                            Stroke::new(0.65, t.text.gamma_multiply(0.30)),
+                            Stroke::new(0.65_f32, t.text.gamma_multiply(0.30)),
                         );
                         x + 35.
                     } else if k.is_empty() {
@@ -1373,7 +1432,7 @@ impl Gallery {
                                 pos2(x - 10., y),
                                 3.4,
                                 member.primary(),
-                                Stroke::new(0.6, t.text.gamma_multiply(0.3)),
+                                Stroke::new(0.6_f32, t.text.gamma_multiply(0.3)),
                             );
                         }
                         x
@@ -1423,7 +1482,7 @@ impl Gallery {
                         total[i],
                         !f.favorites_only && f.kind == i && f.band.is_empty(),
                         10.,
-                        if i == 0 { "grid" } else { "image" },
+                        if i == 0 { "grid" } else { label },
                         t.dim,
                     ) {
                         f.favorites_only = false;
@@ -1963,6 +2022,54 @@ impl Gallery {
                 self.preferences()
             }
         }
+        if self.grid {
+            let mut zoom = self.zoom;
+            if button(
+                ui,
+                t,
+                r(end - 286., y + 9., 29., 29.),
+                "−",
+                false,
+                zoom > 124.,
+            ) {
+                zoom -= 16.;
+            }
+            if button(
+                ui,
+                t,
+                r(end - 254., y + 9., 29., 29.),
+                "+",
+                false,
+                zoom < 248.,
+            ) {
+                zoom += 16.;
+            }
+            if ui.is_enabled() && ui.rect_contains_pointer(r(tx, y, end - tx, h)) {
+                ui.input(|input| {
+                    for event in &input.events {
+                        if let Event::MouseWheel {
+                            delta,
+                            modifiers,
+                            unit,
+                        } = event
+                        {
+                            if modifiers.ctrl && delta.y != 0. {
+                                zoom += match unit {
+                                    MouseWheelUnit::Line => delta.y * 16.,
+                                    MouseWheelUnit::Point => delta.y * 0.4,
+                                    MouseWheelUnit::Page => delta.y * 48.,
+                                };
+                            }
+                        }
+                    }
+                });
+            }
+            zoom = zoom.round().clamp(124., 248.);
+            if zoom != self.zoom {
+                self.zoom = zoom;
+                self.preferences();
+            }
+        }
         let f = &mut self.filters[view];
         let q = f
             .query
@@ -1970,38 +2077,102 @@ impl Gallery {
             .map(normalized)
             .collect::<Vec<_>>()
             .join(" ");
-        let person_tabs = !f.band.is_empty() && !self.cross;
-        let tabs = if person_tabs { 39. } else { 0. };
+        let person_tabs = !f.band.is_empty() || self.cross && !f.person.is_empty();
         let favorite_action =
             !f.favorites_only && !f.person.is_empty() && palette::member(&f.person).is_some();
-        if favorite_action {
-            let saved = self.favorites.contains(identity(&f.person));
-            if button(
-                ui,
-                t,
-                r(end - 113., y + 52., 98., 29.),
-                if saved {
-                    "取消收藏"
+        if self.cross || f.kind == 2 {
+            f.stage = 0;
+        }
+        let mut counts = f.available(&entries, &q);
+        let mut tabs = 0.;
+        if person_tabs {
+            let opts: &[(usize, &str)] = if self.cross {
+                &[
+                    (0, "全部"),
+                    (1, "卡面"),
+                    (2, "Q 版小人"),
+                    (3, "团员卡"),
+                    (4, "快照"),
+                ]
+            } else if s.on {
+                &[(1, "团员卡"), (2, "快照")]
+            } else {
+                &[(1, "卡面"), (2, "Q 版小人")]
+            };
+            if !self.cross && f.kind == 0 {
+                f.kind = if counts[1] == 0 && counts[2] > 0 {
+                    2
                 } else {
-                    "收藏角色"
-                },
-                saved,
-                true,
-            ) {
-                if let Err(e) = save_favorites(&mut self.favorites, &f.person) {
-                    self.err = e.to_string()
+                    1
+                };
+                counts = f.available(&entries, &q);
+            }
+            let width = end - tx - 28.;
+            let wrap = favorite_action && self.cross && width < 570.;
+            let cell = ((width - if favorite_action && !wrap { 108. } else { 0. })
+                / opts.len() as f32)
+                .min(125.);
+            let start = tx + 14.;
+            let offset = opts.iter().position(|(n, _)| *n == f.kind).unwrap_or(0) as f32;
+            let anim = ui
+                .ctx()
+                .animate_value_with_time(Id::new(("kinds", view)), offset, 0.15);
+            ui.painter()
+                .rect_filled(r(start + cell * anim, y + 52., cell - 3., 30.), 5, t.active);
+            for (pos, &(k, label)) in opts.iter().enumerate() {
+                let rect = r(start + cell * pos as f32, y + 52., cell - 3., 30.);
+                let resp = ui
+                    .interact(rect, ui.id().with(("kind", view, k)), Sense::click())
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                let selected = f.kind == k;
+                if !selected && resp.hovered() {
+                    ui.painter().rect_filled(rect, 5, t.hover);
+                }
+                let value = format!("{}  {}", label, counts[k]);
+                let display = if value.chars().count() as f32 * 10. + 10. > cell {
+                    label
+                } else {
+                    &value
+                };
+                center(
+                    ui,
+                    rect,
+                    display,
+                    13.,
+                    if selected { t.accent } else { t.dim },
+                );
+                if resp.on_hover_text(value.clone()).clicked() {
+                    f.kind = k;
+                    f.stage = 0;
+                    f.selected.clear();
+                    self.reset_scroll = true;
+                    f.available(&entries, &q);
+                }
+            }
+            tabs = 39.;
+            if favorite_action {
+                let saved = self.favorites.contains(identity(&f.person));
+                if button(
+                    ui,
+                    t,
+                    r(end - 113., y + 52. + if wrap { 36. } else { 0. }, 98., 29.),
+                    if saved {
+                        "取消收藏"
+                    } else {
+                        "收藏角色"
+                    },
+                    saved,
+                    true,
+                ) {
+                    if let Err(e) = save_favorites(&mut self.favorites, &f.person) {
+                        self.err = e.to_string()
+                    }
+                }
+                if wrap {
+                    tabs += 36.;
                 }
             }
         }
-        let tabs = if self.cross && favorite_action {
-            39.
-        } else {
-            tabs
-        };
-        if self.cross && favorite_action {
-            txt(ui, tx + 16., y + 66., "两款游戏 · 全部类型", 13., t.dim);
-        }
-
         let prior_order = f.order;
         let (bar, changed) = f.bar(
             ui,
@@ -2023,56 +2194,9 @@ impl Gallery {
         let mut shift = tabs + bar;
         if changed {
             self.reset_scroll = true;
-            f.selected.clear()
+            f.selected.clear();
         }
         let has_filters = !f.grades.is_empty() || f.stage != 0;
-        if person_tabs {
-            let mut counts = [0usize; 2];
-            let prev = f.kind;
-            f.kind = 0;
-            for photo in entries.iter().filter(|p| f.accept(p, &q)) {
-                counts[photo.extra as usize] += 1;
-            }
-            f.kind = if prev == 0 {
-                if counts[0] == 0 && counts[1] > 0 {
-                    2
-                } else {
-                    1
-                }
-            } else {
-                prev
-            };
-            let thumb = ui.ctx().animate_bool_with_time(
-                ui.id().with(("material", s.on)),
-                f.kind == 2,
-                0.15,
-            );
-            ui.painter()
-                .rect_filled(r(tx + 14. + thumb * 125., y + 52., 120., 30.), 5, t.active);
-            for (i, label) in labels(s.on).into_iter().enumerate() {
-                let rect = r(tx + 14. + i as f32 * 125., y + 52., 120., 30.);
-                let resp = ui
-                    .interact(rect, ui.id().with(("role_kind", i)), Sense::click())
-                    .on_hover_cursor(CursorIcon::PointingHand);
-                if resp.clicked() {
-                    f.kind = i + 1;
-                    f.selected.clear();
-                    self.reset_scroll = true;
-                }
-                let selected = f.kind == i + 1;
-                if !selected && resp.hovered() {
-                    ui.painter()
-                        .rect_filled(rect, 5, t.hover.gamma_multiply(0.55));
-                }
-                center(
-                    ui,
-                    rect,
-                    &format!("{}   {}", label, counts[i]),
-                    13.5,
-                    if selected { t.accent } else { t.dim },
-                );
-            }
-        }
         let no_saved = f.favorites_only && entries.is_empty();
         let mut items: Vec<&Photo> = entries.into_iter().filter(|p| f.accept(p, &q)).collect();
         if self.newest {
@@ -2115,7 +2239,12 @@ impl Gallery {
         };
         line(
             ui,
-            r(tx + 16., y + 10., end - tx - 240., 27.),
+            r(
+                tx + 16.,
+                y + 10.,
+                end - tx - if self.grid { 308. } else { 240. },
+                27.,
+            ),
             &format!("{title}    ·    {} 张", items.len()),
             15.,
             t.text,
@@ -2137,11 +2266,21 @@ impl Gallery {
             } else if has_filters {
                 "没有符合筛选条件的图片"
             } else if person_tabs && q.is_empty() {
-                match (s.on, f.kind) {
-                    (false, 1) => "当前分类暂无卡面",
-                    (false, _) => "当前分类暂无 Q 版小人",
-                    (true, 1) => "当前分类暂无团员卡",
-                    (true, _) => "当前分类暂无快照",
+                if self.cross {
+                    match f.kind {
+                        1 => "当前分类暂无卡面",
+                        2 => "当前分类暂无 Q 版小人",
+                        3 => "当前分类暂无团员卡",
+                        4 => "当前分类暂无快照",
+                        _ => "当前分类暂无图片",
+                    }
+                } else {
+                    match (s.on, f.kind) {
+                        (false, 1) => "当前分类暂无卡面",
+                        (false, _) => "当前分类暂无 Q 版小人",
+                        (true, 1) => "当前分类暂无团员卡",
+                        (true, _) => "当前分类暂无快照",
+                    }
                 }
             } else {
                 "没有匹配的图片"
@@ -2295,7 +2434,7 @@ impl Gallery {
                                     a,
                                     7,
                                     if active { t.active } else { t.hover },
-                                    Stroke::new(1., if active { t.accent } else { t.stroke }),
+                                    Stroke::new(1.0_f32, if active { t.accent } else { t.stroke }),
                                     StrokeKind::Inside,
                                 );
                             }
@@ -2320,7 +2459,7 @@ impl Gallery {
                                     b,
                                     4,
                                     if active { t.button } else { t.panel },
-                                    Stroke::new(1., t.stroke),
+                                    Stroke::new(1.0_f32, t.stroke),
                                     StrokeKind::Inside,
                                 );
                                 if active {
@@ -2330,7 +2469,7 @@ impl Gallery {
                                             b.min + vec2(8., 13.),
                                             b.min + vec2(14., 5.),
                                         ],
-                                        Stroke::new(2., WHITE),
+                                        Stroke::new(2.0_f32, WHITE),
                                     ));
                                 }
                             }
@@ -2507,129 +2646,129 @@ impl Gallery {
         let end = a.right() - 25.;
         let b = end - x;
         let mut job = None;
-        match self.page {
-            1 => {
-                let title = if !self.cross {
-                    "当前任务"
-                } else if s.on {
-                    "交织的乐章"
-                } else {
-                    "少女乐团派对"
-                };
-                txt(ui, x, y, title, 18., t.text);
-                right_txt(ui, end, y, &format!("本轮新增  {} 张", s.delta), 14., t.dim);
-                line(
-                    ui,
-                    r(x, y + 24., b - 76., 26.),
-                    &s.note,
-                    14.,
-                    if s.warn { RED } else { t.text },
-                    "progress",
-                );
-                right_txt(
-                    ui,
-                    end,
-                    y + 37.,
-                    &format!("{:.0} %", s.pct * 100.),
-                    14.,
-                    t.accent,
-                );
-                ui.painter().rect_filled(r(x, y + 61., b, 5.), 3, t.well);
-                if s.pct > 0. {
-                    ui.painter()
-                        .rect_filled(r(x, y + 61., b * s.pct, 5.), 3, t.accent);
-                }
-                if button(
-                    ui,
-                    t,
-                    r(x, y + 88., 114., 32.),
-                    "全量复查",
-                    false,
-                    !s.running && !s.blocked,
-                ) {
-                    job = Some(Task::Sync(true))
-                }
-                if button(
-                    ui,
-                    t,
-                    r(x + 125., y + 88., 114., 32.),
-                    "按团打包",
-                    false,
-                    !s.running && !s.blocked,
-                ) {
-                    job = Some(Task::Pack)
-                }
-                if button(
-                    ui,
-                    t,
-                    r(x + 250., y + 88., 130., 32.),
-                    "补充发布日期",
-                    false,
-                    !s.running && !s.blocked && !s.photos.is_empty(),
-                ) {
-                    job = Some(Task::Dates);
-                }
-                if !self.cross {
-                    right_txt(ui, end, y + 104., &due(s), 14., t.dim);
-                }
-                rule(ui, x, y + 141., b, 1., t.stroke);
-                txt(ui, x, y + 166., "活动记录", 15., t.text);
-                if self.cross {
-                    right_txt(ui, end, y + 166., &due(s), 13., t.dim);
-                } else {
-                    right_txt(ui, end, y + 166., "本次运行  ·  最近 220 条", 13., t.dim);
-                }
-                self.logs(ui, t, r(x - 9., y + 177., b + 18., a.height() - 220.), s);
-            }
-            _ => {
-                ui.painter().image(
-                    self.logo.id(),
-                    r(x, y + 6., 58., 58.),
-                    r(0., 0., 1., 1.),
-                    WHITE,
-                );
-                txt(ui, x + 76., y + 20., "邦邦图库   Band Gallery", 23., t.text);
-                txt(ui, x + 76., y + 50., crate::update::VERSION, 14., t.dim);
-                rule(ui, x, y + 92., b, 1., t.stroke);
-                for (i, (k, v)) in [
-                    ("少女乐团派对资料来源", "https://bandori.party/cards/"),
-                    ("交织的乐章资料来源", "https://haneoka.org/intl/ja/"),
-                    (
-                        "使用说明",
-                        "非官方个人图库工具。请遵守来源站点规则与素材权利要求。",
-                    ),
-                ]
-                .iter()
-                .enumerate()
-                {
-                    let y = y + 125. + i as f32 * 44.;
-                    txt(ui, x, y, k, 14., t.dim);
-                    if v.starts_with("https://") {
-                        let a = ui.painter().text(
-                            pos2(x + 182., y),
-                            Align2::LEFT_CENTER,
-                            *v,
-                            FontId::proportional(14.),
-                            t.accent,
-                        );
-                        let link = ui
-                            .interact(a, ui.id().with(("source", i)), Sense::click())
-                            .on_hover_cursor(CursorIcon::PointingHand);
-                        if link.hovered() {
-                            rule(ui, a.left(), a.bottom(), a.width(), 1., t.accent);
-                        }
-                        if link.clicked() {
-                            ui.ctx().open_url(OpenUrl::new_tab(*v));
-                        }
-                    } else {
-                        txt(ui, x + 182., y, v, 14., t.text);
-                    }
-                }
-            }
+        let title = if !self.cross {
+            "当前任务"
+        } else if s.on {
+            "交织的乐章"
+        } else {
+            "少女乐团派对"
+        };
+        txt(ui, x, y, title, 18., t.text);
+        right_txt(ui, end, y, &format!("本轮新增  {} 张", s.delta), 14., t.dim);
+        line(
+            ui,
+            r(x, y + 24., b - 76., 26.),
+            &s.note,
+            14.,
+            if s.warn { RED } else { t.text },
+            "progress",
+        );
+        right_txt(
+            ui,
+            end,
+            y + 37.,
+            &format!("{:.0} %", s.pct * 100.),
+            14.,
+            t.accent,
+        );
+        ui.painter().rect_filled(r(x, y + 61., b, 5.), 3, t.well);
+        if s.pct > 0. {
+            ui.painter()
+                .rect_filled(r(x, y + 61., b * s.pct, 5.), 3, t.accent);
         }
+        if button(
+            ui,
+            t,
+            r(x, y + 88., 114., 32.),
+            "全量复查",
+            false,
+            !s.running && !s.blocked,
+        ) {
+            job = Some(Task::Sync(true))
+        }
+        if button(
+            ui,
+            t,
+            r(x + 125., y + 88., 114., 32.),
+            "按团打包",
+            false,
+            !s.running && !s.blocked,
+        ) {
+            job = Some(Task::Pack)
+        }
+        if button(
+            ui,
+            t,
+            r(x + 250., y + 88., 130., 32.),
+            "补充发布日期",
+            false,
+            !s.running && !s.blocked && !s.photos.is_empty(),
+        ) {
+            job = Some(Task::Dates);
+        }
+        if !self.cross {
+            right_txt(ui, end, y + 104., &due(s), 14., t.dim);
+        }
+        rule(ui, x, y + 141., b, 1., t.stroke);
+        txt(ui, x, y + 166., "活动记录", 15., t.text);
+        if self.cross {
+            right_txt(ui, end, y + 166., &due(s), 13., t.dim);
+        } else {
+            right_txt(ui, end, y + 166., "本次运行  ·  最近 220 条", 13., t.dim);
+        }
+        self.logs(ui, t, r(x - 9., y + 177., b + 18., a.height() - 220.), s);
+
         job
     }
-
+    fn about(&self, ui: &mut Ui, t: Ink, a: Rect) {
+        box_at(ui, a, t.panel, t.stroke);
+        let x = a.left() + 25.;
+        let y = a.top() + 22.;
+        let b = a.width() - 50.;
+        ui.painter().image(
+            self.logo.id(),
+            r(x, y + 6., 58., 58.),
+            r(0., 0., 1., 1.),
+            WHITE,
+        );
+        txt(ui, x + 76., y + 20., "邦邦图库   Band Gallery", 23., t.text);
+        txt(ui, x + 76., y + 50., crate::update::VERSION, 14., t.dim);
+        rule(ui, x, y + 92., b, 1., t.stroke);
+        for (i, (k, v)) in [
+            ("少女乐团派对资料来源", "https://bandori.party/cards/"),
+            ("交织的乐章资料来源", "https://haneoka.org/intl/ja/"),
+            (
+                "使用说明",
+                "非官方个人图库工具。请遵守来源站点规则与素材权利要求。",
+            ),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let y = y + 125. + i as f32 * 44.;
+            txt(ui, x, y, k, 14., t.dim);
+            if v.starts_with("https://") {
+                let a = ui.painter().text(
+                    pos2(x + 182., y),
+                    Align2::LEFT_CENTER,
+                    *v,
+                    FontId::proportional(14.),
+                    t.accent,
+                );
+                let link = ui
+                    .interact(a, ui.id().with(("source", i)), Sense::click())
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                if link.hovered() {
+                    rule(ui, a.left(), a.bottom(), a.width(), 1., t.accent);
+                }
+                if link.clicked() {
+                    ui.ctx().open_url(OpenUrl::new_tab(*v));
+                }
+            } else {
+                txt(ui, x + 182., y, v, 14., t.text);
+            }
+        }
+    }
     fn update_popup(&mut self, ctx: &Context) {
         let Some(v) = self.updater.release.clone() else {
             return;
@@ -2923,7 +3062,7 @@ impl Gallery {
                 }
                 let lib = self.libs[self.idx].clone();
                 let mut s = lib.lock().unwrap();
-                if self.page != 3 {
+                {
                     let merged = if self.cross {
                         let count = self.libs[1 - self.idx].lock().unwrap().photos.len();
                         Some(if s.on {
@@ -2936,7 +3075,7 @@ impl Gallery {
                     };
                     self.meters[self.idx].draw(ui, t, w, &s, merged);
                 }
-                let top = if self.page == 3 { 90. } else { 163. };
+                let top = 163.;
                 let a = r(12., top, w - 24., h - top - 33.);
                 box_at(ui, a, t.panel, t.stroke);
                 let task = if self.page == 0 {
@@ -2976,7 +3115,7 @@ impl Gallery {
                         state.note.clone()
                     }
                 };
-                let (status, warn, running, pct, schedule) = if self.cross && self.page < 2 {
+                let (status, warn, running, pct, schedule) = if self.cross {
                     let other = self.libs[1 - self.idx].lock().unwrap();
                     let (old, new) = if s.on { (&*other, &*s) } else { (&*s, &*other) };
                     let report = |state: &State| {
@@ -3214,4 +3353,36 @@ fn release_sort_keeps_unknown_last() {
         rows.iter().map(|p| p.code.as_str()).collect::<Vec<_>>(),
         ["0002", "0001", "0003"]
     );
+}
+
+#[test]
+fn scoped_material_filters() {
+    let mut f = Filter {
+        other_revision: Some(1),
+        ..Default::default()
+    };
+    let photos = [
+        "カード/[0014][SR] Z",
+        "カード/[0015][R] B",
+        "スナップ/[0016][SSR] C",
+        "カードイラスト/[0017][★5] D",
+        "カードイラスト/[0018][★1] E",
+        "ちびキャラ/[0018] F",
+    ]
+    .map(|p| Photo::new(format!("08. MyGO!!!!!/要楽奈/{p}.png").into(), 1));
+    f.lookup.insert("0018".into(), "★1".into());
+    let rows = photos.iter().collect::<Vec<_>>();
+    assert_eq!(f.available(&rows, ""), [6, 2, 1, 2, 1]);
+    assert_eq!(f.levels, ["★1", "★5", "R", "SR", "SSR"]);
+    f.grades.insert("★5".into());
+    f.kind = 3;
+    f.available(&rows, "");
+    assert_eq!(f.levels, ["R", "SR"]);
+    assert!(f.grades.is_empty());
+    f.kind = 2;
+    f.available(&rows, "");
+    assert_eq!(f.levels, ["★1"]);
+    f.kind = 0;
+    f.available(&rows, "0016");
+    assert_eq!(f.levels, ["SSR"]);
 }

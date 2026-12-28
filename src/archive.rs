@@ -9,7 +9,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 #[path = "dates.rs"]
 mod dates;
@@ -542,6 +542,7 @@ impl Job<'_> {
             "titles-ja.tsv",
             "dates.tsv",
             "full.time",
+            "card-list.json",
             "interval.txt",
         ] {
             if self.dir().join(name).is_file() {
@@ -665,16 +666,42 @@ impl Job<'_> {
         let stamp = self.dir().join("full.time");
         let mut seen = HashSet::new();
         let (mut page, mut last, mut stale, mut failed, mut bad) = (1, 1, 0, 0, 0);
+        let list = self.dir().join("card-list.json");
+        // Keep links even for unselected members. Only a completed pagination pass creates a complete cache.
+        let cached: Vec<(usize, String)> = if self.on || review {
+            vec![]
+        } else {
+            serde_json::from_str(&read(&list)?).unwrap_or_default()
+        };
+        let complete = !cached.is_empty()
+            && cached.iter().all(|(id, url)| {
+                !url.chars().any(char::is_control)
+                    && [
+                        "https://bandori.party/card/",
+                        "https://www.bandori.party/card/",
+                    ]
+                    .iter()
+                    .any(|prefix| {
+                        url.strip_prefix(prefix)
+                            .is_some_and(|tail| tail.starts_with(&format!("{id}/")))
+                    })
+            });
+        let known: HashSet<_> = cached.iter().map(|(id, _)| *id).collect();
+        let mut directory = Vec::new();
+        let mut listed = HashSet::new();
+        let prior = if self.on {
+            None
+        } else {
+            read(&stamp)?
+                .split_whitespace()
+                .nth(1)
+                .and_then(|v| v.parse::<u64>().ok())
+        };
         let full = review
             || (!self.on
-                && read(&stamp)?.split_whitespace().nth(1) != Some(self.mask.to_string().as_str()))
-            || i.missing
-            || stamp
-                .metadata()
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.elapsed().ok())
-                .is_none_or(|d| d >= Duration::from_secs(604800));
+                && !complete
+                && (i.missing || prior.is_none_or(|mask| self.mask & !mask != 0)));
+        let mut shortened = false;
         let mut on_cards = vec![];
         if self.on {
             for (section, snap) in [("member", false), ("support", true)] {
@@ -725,7 +752,23 @@ impl Job<'_> {
                     format!("{G}/cards/?page={page}")
                 };
                 (self.tell)(Progress::Step(format!("读取第 {page} 页"), page - 1, last));
-                let (end, items) = pages(&self.fetch(&url)?)?;
+                let (end, mut items) = pages(&self.fetch(&url)?)?;
+                if items.iter().all(|(id, _)| listed.contains(id)) {
+                    return Err("返回重复页面，已停止".into());
+                }
+                if complete {
+                    stale = if items.iter().all(|(id, _)| known.contains(id)) {
+                        stale + 1
+                    } else {
+                        0
+                    };
+                    if stale >= 2 && page < last {
+                        // Replay older links locally to repair missing files or expand the requested scope.
+                        items.extend(cached.iter().cloned());
+                        shortened = true;
+                    }
+                }
+                directory.extend(items.iter().filter(|(id, _)| listed.insert(*id)).cloned());
                 // Pin the first page count. A disabled last-page arrow may still link one page beyond it.
                 if page == 1 {
                     if end < 2 {
@@ -736,7 +779,7 @@ impl Job<'_> {
                 items
                     .into_iter()
                     .map(|(id, page)| Card {
-                        mask: person(&page, "").map(|n| 1u64 << n).unwrap_or(u64::MAX),
+                        mask: u64::MAX,
                         key: id.to_string(),
                         page,
                         stem: String::new(),
@@ -760,6 +803,13 @@ impl Job<'_> {
                         .is_some_and(|row| row.split('\t').skip(2).all(|u| i.known.contains_key(u)))
                 {
                     bad = 0;
+                    continue;
+                }
+                // Most replayed links are already archived. Resolve the character only for work that remains.
+                if !self.on
+                    && self.mask != everyone(false)
+                    && person(&c.page, "").is_ok_and(|n| self.mask & (1u64 << n) == 0)
+                {
                     continue;
                 }
                 fresh = true;
@@ -792,7 +842,7 @@ impl Job<'_> {
                             &format!("{} {} {err}", clock(), c.page),
                         )?;
                         (self.tell)(Progress::Info(format!("待复查 {} · {err}", c.key)));
-                        if !self.on && stamp.try_exists()? {
+                        if !self.on && !complete && stamp.try_exists()? {
                             fs::remove_file(&stamp)?
                         }
                         if bad >= 4 {
@@ -804,14 +854,25 @@ impl Job<'_> {
             if seen.len() == before {
                 return Err("返回重复页面，已停止".into());
             }
-            stale = if fresh { 0 } else { stale + 1 };
-            if !full && stale >= 2 {
+            if shortened {
                 break;
+            }
+            if !complete && !full && !self.on {
+                stale = if fresh { 0 } else { stale + 1 };
+                if stale >= 2 && page < last {
+                    shortened = true;
+                    break;
+                }
             }
             page += 1;
         }
         check(&self.stop)?;
-        if !self.on && full && failed == 0 {
+        if !self.on && (complete || !shortened) {
+            if cached != directory {
+                write(&list, &serde_json::to_vec(&directory)?, true)?;
+            }
+        }
+        if !self.on && (full || complete) && failed == 0 {
             write(
                 &stamp,
                 format!("{} {}", seen.len(), self.mask).as_bytes(),
@@ -823,6 +884,12 @@ impl Job<'_> {
             seen.len(),
             i.files.len() - old
         );
+        if !self.on {
+            (self.tell)(Progress::Info(format!(
+                "本轮联网读取 {} 个列表页",
+                page.min(last)
+            )))
+        }
         if failed > 0 {
             return Err(format!("{report}，待复查 {failed} 条").into());
         }

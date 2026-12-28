@@ -282,40 +282,54 @@ impl Gallery {
         let x = (w - width) / 2.;
         let end = x + width;
         let top = 96.;
-        let row = ((h - 150.) / 8.).clamp(59., 86.);
         txt(ui, x, top + 12., "设置", 22., t.text);
         let pos = x + 72.;
         ui.painter()
-            .rect_filled(r(pos, top - 5., 202., 34.), 6, t.well);
-        let slide = ui
-            .ctx()
-            .animate_bool_with_time(Id::new("settings-tab"), self.update_tab, 0.17);
+            .rect_filled(r(pos, top - 5., 398., 34.), 6, t.well);
+        let slide = ui.ctx().animate_value_with_time(
+            Id::new("settings-tab"),
+            self.settings_tab as f32,
+            0.17,
+        );
         ui.painter()
             .rect_filled(r(pos + 3. + 98. * slide, top - 2., 98., 28.), 5, t.active);
-        for (i, label) in ["常规", "程序更新"].into_iter().enumerate() {
+        for (i, label) in ["下载设置", "常规设置", "程序更新", "关于"]
+            .into_iter()
+            .enumerate()
+        {
             let rect = r(pos + 3. + 98. * i as f32, top - 2., 98., 28.);
             let resp = ui
                 .interact(rect, ui.id().with(("settings-tab", i)), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand);
             if resp.clicked() {
-                self.update_tab = i == 1;
+                self.settings_tab = i;
             }
             center(
                 ui,
                 rect,
                 label,
                 14.,
-                if self.update_tab == (i == 1) {
+                if self.settings_tab == i {
                     t.accent
                 } else {
                     t.text
                 },
             );
         }
-        if self.update_tab {
+        if self.settings_tab == 2 {
             self.program_updates(ui, t, x, top + 43., width);
             return;
         }
+        if self.settings_tab == 3 {
+            self.about(ui, t, r(x, top + 43., width, 290.));
+            return;
+        }
+        let rows: &[usize] = if self.settings_tab == 0 {
+            &[0, 1, 2, 3, 7]
+        } else {
+            &[4, 5, 6]
+        };
+        let row = ((h - 150.) / rows.len() as f32).clamp(64., 90.);
         let libs = self.libs.clone();
         let mut new = libs[0].lock().unwrap();
         let mut old = libs[1].lock().unwrap();
@@ -331,7 +345,7 @@ impl Gallery {
             self.again = true;
             self.show_wizard = true;
         }
-        for (i, title) in [
+        let titles = [
             "下载范围",
             "少女乐团派对目录",
             "交织的乐章目录",
@@ -340,11 +354,10 @@ impl Gallery {
             "缩略图大小",
             "关闭窗口时",
             "占用空间",
-        ]
-        .iter()
-        .enumerate()
-        {
-            let y = top + 43. + row * i as f32;
+        ];
+        for (pos, &i) in rows.iter().enumerate() {
+            let title = titles[i];
+            let y = top + 43. + row * pos as f32;
             let cy = y + (row - 7.) / 2.;
             box_at(ui, r(x, y, width, row - 7.), t.panel, t.stroke);
             txt(
@@ -365,7 +378,7 @@ impl Gallery {
                 3 => "两个图库共用，收至托盘后仍会检测".into(),
                 4 | 7 => String::new(),
                 6 => "点击窗口右上角的关闭按钮时执行的操作".into(),
-                _ => "调整网格视图中的图片大小".into(),
+                _ => "在图库中也可按住 Ctrl 滚动鼠标滚轮".into(),
             };
             txt(ui, x + 22., cy + 13., &desc, 13., t.dim);
             match i {
