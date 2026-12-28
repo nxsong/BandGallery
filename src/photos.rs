@@ -16,6 +16,7 @@ pub struct Photo {
     pub rarity: String,
     pub stage: usize,
     pub title: String,
+    pub on: bool,
     pub extra: bool,
     pub key: String,
     pub picture_id: String,
@@ -70,7 +71,7 @@ pub fn normalized(s: &str) -> String {
 }
 pub fn labels(on: bool) -> [&'static str; 2] {
     if on {
-        ["团员卡", "快照"]
+        ["卡面", "快照"]
     } else {
         ["卡面", "Q 版小人"]
     }
@@ -163,8 +164,9 @@ impl Photo {
             .find(|r| r.split_whitespace().next() == Some(person.as_str()))
             .unwrap_or_default();
         let key = normalized(&format!("{band} {person} {file} {aliases} {kind}"));
-        // Kind distinguishes the games. Exclude the library root so moving a library preserves favorites.
-        let picture_id = format!("{kind}/{}/{person}/{}", name(&band), parent(0));
+        // Preserve the pre-1.6.1 identifier for existing favorites.
+        let id_kind = if on && !extra { "团员卡" } else { kind.as_str() };
+        let picture_id = format!("{id_kind}/{}/{person}/{}", name(&band), parent(0));
         Self {
             picture_id,
             released: None,
@@ -177,6 +179,7 @@ impl Photo {
             rarity,
             stage,
             title,
+            on,
             extra,
             key,
         }

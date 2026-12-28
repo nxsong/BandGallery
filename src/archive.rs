@@ -709,7 +709,7 @@ impl Job<'_> {
                     if snap {
                         "读取快照图鉴"
                     } else {
-                        "读取团员卡图鉴"
+                        "读取卡面图鉴"
                     }
                     .into(),
                     0,
@@ -719,7 +719,7 @@ impl Job<'_> {
                 let items = catalog(&html, snap)?;
                 (self.tell)(Progress::Info(format!(
                     "{} · {} 条",
-                    if snap { "快照" } else { "团员卡" },
+                    if snap { "快照" } else { "卡面" },
                     items.len()
                 )));
                 on_cards.extend(items)

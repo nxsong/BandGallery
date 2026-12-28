@@ -33,7 +33,7 @@ pub(super) fn save_favorites(set: &mut BTreeSet<String>, person: &str) -> crate:
     Ok(())
 }
 pub(super) fn game(p: &Photo) -> &'static str {
-    if matches!(p.kind.as_str(), "团员卡" | "快照") {
+    if p.on {
         "交织的乐章"
     } else {
         "少女乐团派对"

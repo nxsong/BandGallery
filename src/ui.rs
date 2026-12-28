@@ -196,13 +196,6 @@ fn icon(ui: &Ui, k: &str, m: Pos2, c: C) {
             l(-2., 4., -6., 3.);
             l(2., 4., 6., 3.);
         }
-        "团员卡" => {
-            b(-5.5, -7., 11., 14.);
-            p.circle_stroke(a(0., -2.), 2.1, st);
-            l(-3., 4., -1.5, 2.);
-            l(-1.5, 2., 1.5, 2.);
-            l(1.5, 2., 3., 4.);
-        }
         "快照" => {
             b(-7., -4., 14., 10.);
             p.circle_stroke(a(0., 1.), 3., st);
@@ -743,22 +736,17 @@ impl Filter {
     }
 
     fn kind_index(&self, p: &Photo) -> usize {
-        if self.other_revision.is_some() {
-            match p.kind.as_str() {
-                "卡面" => 1,
-                "Q 版小人" => 2,
-                "团员卡" => 3,
-                _ => 4,
-            }
+        if self.other_revision.is_some() && p.on && p.extra {
+            3
         } else {
             p.extra as usize + 1
         }
     }
-    fn available(&mut self, entries: &[&Photo], q: &str) -> [usize; 5] {
+    fn available(&mut self, entries: &[&Photo], q: &str) -> [usize; 4] {
         let prev = self.kind;
         self.kind = 0;
         let grades = std::mem::take(&mut self.grades);
-        let mut counts = [0; 5];
+        let mut counts = [0; 4];
         let mut types = BTreeSet::new();
         for p in entries.iter().copied().filter(|p| self.accept(p, q)) {
             let k = self.kind_index(p);
@@ -1339,7 +1327,7 @@ impl Gallery {
         let view = if self.cross { 2 } else { self.idx };
         let f = &mut self.filters[view];
         let mut groups = BTreeMap::<&str, BTreeMap<&str, usize>>::new();
-        let mut total = [0usize; 5];
+        let mut total = [0usize; 4];
         let mut saved = BTreeMap::<&str, usize>::new();
         let mut action = None;
         let mut fav_count = 0;
@@ -1354,13 +1342,7 @@ impl Gallery {
                 .entry(&item.person)
                 .or_default() += 1;
             total[0] += 1;
-            total[item.extra as usize
-                + 1
-                + if self.cross && game(item) == "交织的乐章" {
-                    2
-                } else {
-                    0
-                }] += 1;
+            total[f.kind_index(item)] += 1;
         }
         if f.favorites_only && !f.person.is_empty() && !saved.contains_key(identity(&f.person)) {
             f.reset();
@@ -1470,7 +1452,7 @@ impl Gallery {
                 head(ui, "分类");
                 let labels = labels(s.on);
                 let categories: &[&str] = if self.cross {
-                    &["全部图片", "卡面", "Q 版小人", "团员卡", "快照"]
+                    &["全部图片", "卡面", "Q 版小人", "快照"]
                 } else {
                     &["全部图片", labels[0], labels[1]]
                 };
@@ -2091,11 +2073,10 @@ impl Gallery {
                     (0, "全部"),
                     (1, "卡面"),
                     (2, "Q 版小人"),
-                    (3, "团员卡"),
-                    (4, "快照"),
+                    (3, "快照"),
                 ]
             } else if s.on {
-                &[(1, "团员卡"), (2, "快照")]
+                &[(1, "卡面"), (2, "快照")]
             } else {
                 &[(1, "卡面"), (2, "Q 版小人")]
             };
@@ -2230,7 +2211,7 @@ impl Gallery {
             name(&f.band)
         } else if f.kind > 0 {
             if self.cross {
-                ["卡面", "Q 版小人", "团员卡", "快照"][f.kind - 1]
+                ["卡面", "Q 版小人", "快照"][f.kind - 1]
             } else {
                 labels(s.on)[f.kind - 1]
             }
@@ -2270,15 +2251,14 @@ impl Gallery {
                     match f.kind {
                         1 => "当前分类暂无卡面",
                         2 => "当前分类暂无 Q 版小人",
-                        3 => "当前分类暂无团员卡",
-                        4 => "当前分类暂无快照",
+                        3 => "当前分类暂无快照",
                         _ => "当前分类暂无图片",
                     }
                 } else {
                     match (s.on, f.kind) {
                         (false, 1) => "当前分类暂无卡面",
                         (false, _) => "当前分类暂无 Q 版小人",
-                        (true, 1) => "当前分类暂无团员卡",
+                        (true, 1) => "当前分类暂无卡面",
                         (true, _) => "当前分类暂无快照",
                     }
                 }
@@ -2306,7 +2286,7 @@ impl Gallery {
                     "点击缩略图上的星标，收藏单张图片"
                 } else if empty {
                     if s.on {
-                        "交织的乐章  ·  团员卡与快照"
+                        "交织的乐章  ·  卡面与快照"
                     } else {
                         "少女乐团派对  ·  卡面与 Q 版小人"
                     }
@@ -3372,12 +3352,19 @@ fn scoped_material_filters() {
     .map(|p| Photo::new(format!("08. MyGO!!!!!/要楽奈/{p}.png").into(), 1));
     f.lookup.insert("0018".into(), "★1".into());
     let rows = photos.iter().collect::<Vec<_>>();
-    assert_eq!(f.available(&rows, ""), [6, 2, 1, 2, 1]);
+    assert_eq!(f.available(&rows, ""), [6, 4, 1, 1]);
     assert_eq!(f.levels, ["★1", "★5", "R", "SR", "SSR"]);
     f.grades.insert("★5".into());
+    assert_eq!(photos[0].kind, "卡面");
+    assert_eq!(game(&photos[0]), "交织的乐章");
+    assert_eq!(game(&photos[3]), "少女乐团派对");
+    assert!(photos[0].picture_id.starts_with("团员卡/"));
+    f.kind = 1;
+    f.available(&rows, "");
+    assert_eq!(f.levels, ["★1", "★5", "R", "SR"]);
     f.kind = 3;
     f.available(&rows, "");
-    assert_eq!(f.levels, ["R", "SR"]);
+    assert_eq!(f.levels, ["SSR"]);
     assert!(f.grades.is_empty());
     f.kind = 2;
     f.available(&rows, "");
