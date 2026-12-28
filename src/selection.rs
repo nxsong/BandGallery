@@ -159,7 +159,8 @@ fn paired_search_and_range() {
     assert_eq!(f.grade(&c), "★5");
     assert_eq!(band_key(&b.band, true), a.band);
     assert_eq!(identity("若葉睦（Mortis）"), identity("若葉睦"));
-    f.kind = 4;
+    f.kind = f.kind_index(&b);
+    assert_eq!(f.kind, 3);
     assert!(!f.accept(&a, "") && f.accept(&b, ""));
     let items = [&a, &b, &c];
     let mut batch = Batch::default();
