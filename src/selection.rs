@@ -169,3 +169,69 @@ fn paired_search_and_range() {
     batch.pick(&items, 1, false);
     assert!(!batch.paths.contains(&b.path));
 }
+
+#[derive(Default)]
+pub(super) struct SavedPictures {
+    ids: BTreeSet<String>,
+    load_error: Option<String>,
+}
+impl SavedPictures {
+    fn file() -> crate::Result<PathBuf> {
+        Ok(config(true)?.with_file_name("pictures-v1.json"))
+    }
+    pub fn load() -> Self {
+        let load = || -> crate::Result<BTreeSet<String>> {
+            let data = read(&Self::file()?)?;
+            if data.trim().is_empty() {
+                return Ok(Default::default());
+            }
+            Ok(serde_json::from_str(&data)?)
+        };
+        match load() {
+            Ok(ids) => Self {
+                ids,
+                load_error: None,
+            },
+            Err(e) => Self {
+                ids: Default::default(),
+                load_error: Some(format!("无法读取图片收藏 · {e}")),
+            },
+        }
+    }
+    pub fn has(&self, p: &Photo) -> bool {
+        self.ids.contains(&p.picture_id)
+    }
+    pub fn toggle(&mut self, p: &Photo) -> crate::Result<()> {
+        if let Some(e) = &self.load_error {
+            return Err(e.clone().into());
+        }
+        let mut ids = self.ids.clone();
+        if !ids.remove(&p.picture_id) {
+            ids.insert(p.picture_id.clone());
+        }
+        write(&Self::file()?, &serde_json::to_vec(&ids)?, true)?;
+        self.ids = ids;
+        Ok(())
+    }
+}
+
+#[test]
+fn separate_pictures() {
+    let pic = |root: &str, kind: &str, stage: &str| {
+        Photo::new(
+            PathBuf::from(format!(
+                "{root}/08. MyGO!!!!!/要楽奈/{kind}/[0001][★3][要楽奈] 猫{stage}.png"
+            )),
+            123,
+        )
+    };
+    let first = pic("a", "カードイラスト", "(特訓前)");
+    let set = SavedPictures {
+        ids: [first.picture_id.clone()].into(),
+        load_error: None,
+    };
+    assert!(set.has(&pic("b", "カードイラスト", "(特訓前)")));
+    assert!(!set.has(&pic("a", "カードイラスト", "(特訓後)")));
+    assert!(!set.has(&pic("a", "カード", "(特訓前)")));
+    assert!(!set.has(&pic("a", "ちびキャラ", "(特訓前)")));
+}

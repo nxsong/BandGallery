@@ -96,6 +96,9 @@ pub(super) fn member(person: &str) -> Option<BandColor> {
     Some(BandColor(c, c))
 }
 fn selection(band: &str, person: &str) -> Option<BandColor> {
+    if band.is_empty() {
+        return member(person);
+    }
     let team = color(band)?;
     Some(member(person).unwrap_or(team))
 }
@@ -286,6 +289,7 @@ fn member_coverage() {
     }
     assert_eq!(selection(ON[0], "要楽奈").unwrap().primary(), rgb(0x77dd77));
     assert_eq!(selection(ON[1], "若葉睦").unwrap().primary(), rgb(0x779977));
+    assert_eq!(selection("", "要楽奈"), member("要楽奈"));
     assert_eq!(selection(ON[0], "多人"), color(ON[0]));
     assert_eq!(selection(ON[5], "多人"), None);
     assert_eq!(selection(ON[0], ""), color(ON[0]));

@@ -768,6 +768,7 @@ pub struct Gallery {
     filters: [Filter; 3],
     cross: bool,
     favorites: BTreeSet<String>,
+    pictures: SavedPictures,
     batch: Batch,
     meters: [Meter; 2],
     cache: Cache,
@@ -814,6 +815,7 @@ impl Gallery {
             filters: Default::default(),
             cross: false,
             favorites: load_favorites(),
+            pictures: SavedPictures::load(),
             batch: Batch::default(),
             meters: Default::default(),
             cache: Cache::new(ctx),
@@ -1194,9 +1196,11 @@ impl Gallery {
         let f = &mut self.filters[view];
         let mut groups = BTreeMap::<&str, BTreeMap<&str, usize>>::new();
         let mut total = [0usize; 5];
+        let mut saved = BTreeMap::<&str, usize>::new();
         let mut fav_count = 0;
         for item in entries {
-            if self.favorites.contains(identity(&item.person)) {
+            if self.pictures.has(item) {
+                *saved.entry(identity(&item.person)).or_default() += 1;
                 fav_count += 1;
             }
             *groups
@@ -1212,6 +1216,15 @@ impl Gallery {
                 } else {
                     0
                 }] += 1;
+        }
+        if !self.cross {
+            let other = self.libs[1 - self.idx].lock().unwrap();
+            fav_count += other.photos.iter().filter(|p| self.pictures.has(p)).count();
+        }
+        if f.favorites_only && !f.person.is_empty() && !saved.contains_key(identity(&f.person)) {
+            f.reset();
+            f.favorites_only = true;
+            self.reset_scroll = true;
         }
         let mut child = ui.new_child(UiBuilder::new().max_rect(a.shrink2(vec2(7., 9.))));
         ScrollArea::vertical()
@@ -1338,7 +1351,7 @@ impl Gallery {
                     "favorites",
                     "我的收藏",
                     fav_count,
-                    f.favorites_only,
+                    f.favorites_only && f.person.is_empty(),
                     10.,
                     "image",
                     t.accent,
@@ -1347,7 +1360,35 @@ impl Gallery {
                     f.favorites_only = true;
                     self.reset_scroll = true;
                 }
-                if !self.favorites.is_empty() {
+                if f.favorites_only && self.cross {
+                    let mut members = saved.iter().collect::<Vec<_>>();
+                    members.sort_by_key(|(person, _)| member_order(person));
+                    for (&person, &count) in members {
+                        if row(
+                            ui,
+                            &format!("pic-{person}"),
+                            person,
+                            count,
+                            f.person == person,
+                            40.,
+                            "",
+                            t.accent,
+                        ) {
+                            f.reset();
+                            f.favorites_only = true;
+                            f.person = person.into();
+                            self.reset_scroll = true;
+                        }
+                    }
+                }
+                if !f.favorites_only
+                    && groups.values().any(|people| {
+                        people
+                            .keys()
+                            .any(|person| self.favorites.contains(identity(person)))
+                    })
+                {
+                    head(ui, "已收藏角色");
                     for (&band, people) in &groups {
                         for (&person, &count) in people {
                             if self.favorites.contains(identity(person))
@@ -1494,8 +1535,8 @@ impl Gallery {
                 );
                 y += 45.;
                 if let Some(it) = item {
-                    if palette::member(&it.person).is_some() {
-                        let saved = self.favorites.contains(identity(&it.person));
+                    {
+                        let saved = self.pictures.has(it);
                         if button(
                             ui,
                             t,
@@ -1503,12 +1544,12 @@ impl Gallery {
                             if saved {
                                 "取消收藏"
                             } else {
-                                "收藏角色"
+                                "收藏图片"
                             },
                             saved,
                             true,
                         ) {
-                            if let Err(e) = save_favorites(&mut self.favorites, &it.person) {
+                            if let Err(e) = self.pictures.toggle(it) {
                                 self.err = e.to_string()
                             }
                         }
@@ -1712,7 +1753,16 @@ impl Gallery {
         }
         self.tree(ui, t, r(a.left() + 1., y, left - 6., h), s, &entries);
         if self.filters[view].favorites_only {
-            entries.retain(|p| self.favorites.contains(identity(&p.person)))
+            if !self.cross {
+                self.filters[view].favorites_only = false;
+                self.cross = true;
+                self.filters[2].reset();
+                self.filters[2].favorites_only = true;
+                self.batch = Batch::default();
+                ui.ctx().request_repaint();
+                return None;
+            }
+            entries.retain(|p| self.pictures.has(p));
         }
         if button(
             ui,
@@ -1783,7 +1833,8 @@ impl Gallery {
             .join(" ");
         let person_tabs = !f.band.is_empty() && !self.cross;
         let tabs = if person_tabs { 39. } else { 0. };
-        let favorite_action = !f.person.is_empty() && palette::member(&f.person).is_some();
+        let favorite_action =
+            !f.favorites_only && !f.person.is_empty() && palette::member(&f.person).is_some();
         if favorite_action {
             let saved = self.favorites.contains(identity(&f.person));
             if button(
@@ -1871,6 +1922,7 @@ impl Gallery {
                 );
             }
         }
+        let no_saved = f.favorites_only && entries.is_empty();
         let mut items: Vec<&Photo> = entries.into_iter().filter(|p| f.accept(p, &q)).collect();
         if self.newest {
             items.reverse()
@@ -1893,8 +1945,8 @@ impl Gallery {
             );
             shift += 36.;
         }
-        let title = if f.favorites_only {
-            "收藏角色"
+        let title = if f.favorites_only && f.person.is_empty() {
+            "我的收藏"
         } else if !f.person.is_empty() {
             &f.person
         } else if !q.is_empty() {
@@ -1923,8 +1975,8 @@ impl Gallery {
         if items.is_empty() {
             let m = area.center();
             let empty = s.photos.is_empty() && !self.cross && !f.favorites_only;
-            let msg = if f.favorites_only && self.favorites.is_empty() {
-                "还没有收藏角色"
+            let msg = if no_saved {
+                "暂无收藏图片"
             } else if s.running {
                 "正在整理图库"
             } else if s.blocked {
@@ -1960,8 +2012,8 @@ impl Gallery {
             center(
                 ui,
                 Rect::from_center_size(m + vec2(0., 21.), vec2(250., 25.)),
-                if f.favorites_only && self.favorites.is_empty() {
-                    "选中一位角色，点击「收藏角色」"
+                if no_saved {
+                    "点击缩略图上的星标，收藏单张图片"
                 } else if empty {
                     if s.on {
                         "交织的乐章  ·  团员卡与快照"
@@ -1978,7 +2030,8 @@ impl Gallery {
                 13.,
                 t.dim,
             );
-            if !s.running
+            if !no_saved
+                && !s.running
                 && (!person_tabs || !q.is_empty() || empty || has_filters)
                 && button(
                     ui,
@@ -2004,7 +2057,11 @@ impl Gallery {
                         self.filters[view].grades.clear();
                         self.filters[view].stage = 0;
                     } else {
-                        self.filters[view].reset();
+                        if self.filters[view].favorites_only {
+                            self.filters[view].query.clear()
+                        } else {
+                            self.filters[view].reset();
+                        }
                     }
                     self.reset_scroll = true
                 }
@@ -2131,6 +2188,42 @@ impl Gallery {
                                     .rect_filled(tag, 4, t.panel.gamma_multiply(0.94));
                                 center(ui, tag, game(it), 11.5, t.text);
                             }
+                            let star = if self.grid {
+                                r(pic_area.right() - 30., pic_area.bottom() - 30., 28., 28.)
+                            } else {
+                                r(a.right() - 112., a.center().y - 14., 28., 28.)
+                            };
+                            let saved = self.pictures.has(it);
+                            let action = ui
+                                .interact(star, ui.id().with(("star", &it.path)), Sense::click())
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .on_hover_text(if saved {
+                                    "取消收藏图片"
+                                } else {
+                                    "收藏图片"
+                                });
+                            ui.painter().rect_filled(
+                                star,
+                                6,
+                                if action.hovered() {
+                                    t.active
+                                } else {
+                                    t.panel.gamma_multiply(0.95)
+                                },
+                            );
+                            center(
+                                ui,
+                                star,
+                                if saved { "★" } else { "☆" },
+                                19.,
+                                if saved { t.accent } else { t.text },
+                            );
+                            if action.clicked() {
+                                if let Err(e) = self.pictures.toggle(it) {
+                                    self.err = e.to_string()
+                                }
+                                ui.ctx().request_repaint();
+                            }
                             let x = if self.grid {
                                 a.left() + 8.
                             } else {
@@ -2140,7 +2233,7 @@ impl Gallery {
                             let title_width = if self.grid {
                                 a.right() - x - 6.
                             } else {
-                                a.right() - x - 102.
+                                a.right() - x - 117.
                             };
                             line(
                                 ui,
@@ -2595,7 +2688,12 @@ impl Gallery {
         } else {
             ""
         };
-        let t = palette::animate(ctx, t, selected, &self.filters[view].person, dark);
+        let person = if self.wizard.is_none() && self.page < 2 {
+            self.filters[view].person.as_str()
+        } else {
+            ""
+        };
+        let t = palette::animate(ctx, t, selected, person, dark);
         self.cache.begin();
         let active = |libs: &[Library; 2]| libs.iter().any(|l| l.lock().unwrap().running);
         ctx.request_repaint_after(Duration::from_secs(1));

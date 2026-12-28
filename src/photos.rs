@@ -18,6 +18,7 @@ pub struct Photo {
     pub title: String,
     pub extra: bool,
     pub key: String,
+    pub picture_id: String,
 }
 pub fn normalized(s: &str) -> String {
     s.to_lowercase()
@@ -161,7 +162,10 @@ impl Photo {
             .find(|r| r.split_whitespace().next() == Some(person.as_str()))
             .unwrap_or_default();
         let key = normalized(&format!("{band} {person} {file} {aliases} {kind}"));
+        // Kind distinguishes the games. Exclude the library root so moving a library preserves favorites.
+        let picture_id = format!("{kind}/{}/{person}/{}", name(&band), parent(0));
         Self {
+            picture_id,
             path,
             size,
             band,
