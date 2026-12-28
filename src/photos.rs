@@ -19,6 +19,7 @@ pub struct Photo {
     pub extra: bool,
     pub key: String,
     pub picture_id: String,
+    pub released: Option<time::Date>,
 }
 pub fn normalized(s: &str) -> String {
     s.to_lowercase()
@@ -166,6 +167,7 @@ impl Photo {
         let picture_id = format!("{kind}/{}/{person}/{}", name(&band), parent(0));
         Self {
             picture_id,
+            released: None,
             path,
             size,
             band,

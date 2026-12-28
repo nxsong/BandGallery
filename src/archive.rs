@@ -11,6 +11,8 @@ use std::{
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+#[path = "dates.rs"]
+mod dates;
 pub const HOURS: [i64; 5] = [0, 24, 168, 360, 720];
 pub fn now() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
@@ -408,7 +410,30 @@ impl Job<'_> {
                 }
             }
         }
+        dates::apply(self, &mut i.entries)?;
         Ok(i)
+    }
+    pub fn download_one(&mut self, source: &Path, dest: &Path) -> Result<String> {
+        let index = self.load()?;
+        let (url, _) = index
+            .known
+            .iter()
+            .find(|(_, r)| self.root.join(r) == source)
+            .ok_or("原图链接未找到")?;
+        let file = source.file_name().ok_or("文件名无效")?;
+        let path = dest.join(file);
+        let hash = hash_file(source)?;
+        if path.try_exists()? {
+            return Err("目标文件已存在，请选择其他文件夹".into());
+        }
+        let bytes = (self.get)(url)?;
+        check(&self.stop)?;
+        extension(&bytes, self.on)?;
+        if format!("{:X}", Sha256::digest(&bytes)) != hash {
+            return Err("原图与归档版本不一致，已停止保存".into());
+        }
+        write(&path, &bytes, false)?;
+        Ok(format!("原图已下载 · {}", path.display()))
     }
     pub fn pack_selected(&self, paths: &[PathBuf]) -> Result<String> {
         if paths.is_empty() {
@@ -515,6 +540,7 @@ impl Job<'_> {
             "images.tsv",
             if self.on { "catalog.tsv" } else { "cards.tsv" },
             "titles-ja.tsv",
+            "dates.tsv",
             "full.time",
             "interval.txt",
         ] {
@@ -608,6 +634,9 @@ impl Job<'_> {
             if !(0..40).any(|n| self.mask & (1 << n) != 0 && owner == member(n)) {
                 return Ok(());
             }
+        }
+        if let Some(d) = dates::detail(&html, self.on) {
+            append(&self.dir().join("dates.tsv"), &format!("{key}\t{d}"))?;
         }
         let mut row = format!("{key}\t{page}");
         for (url, stem) in &assets {

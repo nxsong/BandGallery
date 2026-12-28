@@ -90,7 +90,7 @@ pub fn browse(hwnd: isize) -> Option<PathBuf> {
         let hr = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
         let mut info: BROWSEINFOW = zeroed();
         let mut display = [0u16; 260];
-        let title = wide("选择图库文件夹");
+        let title = wide("选择文件夹");
         info.hwndOwner = hwnd as HWND;
         info.pszDisplayName = display.as_mut_ptr();
         info.lpszTitle = title.as_ptr();

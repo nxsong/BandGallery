@@ -350,3 +350,34 @@ fn selected_zip_preserves_games_and_cancels_cleanly() -> Result<()> {
     assert_eq!(fs::read_dir(dir)?.count(), 1);
     Ok(())
 }
+
+#[test]
+fn dates_and_single_download() -> Result<()> {
+    let root = Sandbox::new("dates");
+    let export = Sandbox::new("download");
+    let mut get = |url: &str| -> Result<Vec<u8>> {
+        match url {
+            "https://haneoka.org/api/v1/cards" => {
+                Ok(br#"{"86":{"releasedAt":[1797660000000]}}"#.to_vec())
+            }
+            "https://haneoka.org/api/v1/support-cards" => {
+                Ok(br#"{"91":{"releasedAt":[1798167600000]}}"#.to_vec())
+            }
+            _ => mock(url),
+        }
+    };
+    let mut job = make(&root, true, &mut get);
+    job.sync(false)?;
+    job.dates()?;
+    let index = job.load()?;
+    assert_eq!(index.entries.len(), 2);
+    assert!(index.entries.iter().all(|p| p.released.is_some()));
+    let pic = &index.entries[0];
+    let target = export.0.join(pic.path.file_name().unwrap());
+    job.download_one(&pic.path, &export.0)?;
+    assert_eq!(fs::read(&target)?, fs::read(&pic.path)?);
+    assert!(job.download_one(&pic.path, &export.0).is_err());
+    let mut fail = |_: &str| -> Result<Vec<u8>> { panic!("cached dates must not need network") };
+    make(&root, true, &mut fail).dates()?;
+    Ok(())
+}

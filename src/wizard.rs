@@ -282,7 +282,7 @@ impl Gallery {
         let x = (w - width) / 2.;
         let end = x + width;
         let top = 96.;
-        let row = ((h - 150.) / 7.).clamp(67., 90.);
+        let row = ((h - 150.) / 8.).clamp(59., 86.);
         txt(ui, x, top + 12., "设置", 22., t.text);
         let pos = x + 72.;
         ui.painter()
@@ -339,6 +339,7 @@ impl Gallery {
             "界面主题",
             "缩略图大小",
             "关闭窗口时",
+            "占用空间",
         ]
         .iter()
         .enumerate()
@@ -349,7 +350,7 @@ impl Gallery {
             txt(
                 ui,
                 x + 22.,
-                if i == 4 { cy } else { cy - 11. },
+                if i == 4 || i == 7 { cy } else { cy - 11. },
                 title,
                 15.,
                 t.text,
@@ -362,7 +363,7 @@ impl Gallery {
                 ),
                 1 | 2 => String::from("切换位置或复制现有图库"),
                 3 => "两个图库共用，收至托盘后仍会检测".into(),
-                4 => String::new(),
+                4 | 7 => String::new(),
                 6 => "点击窗口右上角的关闭按钮时执行的操作".into(),
                 _ => "调整网格视图中的图片大小".into(),
             };
@@ -430,6 +431,22 @@ impl Gallery {
                     if theme_picker(ui, t, end - 327., cy - 17., &mut self.mode) {
                         self.preferences()
                     }
+                }
+                7 => {
+                    let (a, b) = (old.stats.bytes, new.stats.bytes);
+                    right_txt(
+                        ui,
+                        end - 22.,
+                        cy,
+                        &format!(
+                            "少女乐团派对  {}     ·     交织的乐章  {}     ·     合计  {}",
+                            size(a),
+                            size(b),
+                            size(a.saturating_add(b))
+                        ),
+                        14.,
+                        t.dim,
+                    );
                 }
                 6 => {
                     let mut action = self.close_action;
